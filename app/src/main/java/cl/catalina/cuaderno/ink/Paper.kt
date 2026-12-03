@@ -39,11 +39,12 @@ object PaperRenderer {
     private const val DOT_SPACING = 17f
     private const val GRID_SPACING = 14.17f
 
-    fun drawPattern(canvas: Canvas, paper: PaperSpec, paint: Paint) {
+    fun drawPattern(
+        canvas: Canvas, paper: PaperSpec, paint: Paint,
+        w: Float = PageGeometry.WIDTH, h: Float = PageGeometry.HEIGHT,
+    ) {
         paint.reset()
         paint.isAntiAlias = true
-        val w = PageGeometry.WIDTH
-        val h = PageGeometry.HEIGHT
         when (paper.type) {
             PaperType.BLANK -> {}
             PaperType.LINED -> {

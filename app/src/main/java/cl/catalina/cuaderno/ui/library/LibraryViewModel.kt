@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import cl.catalina.cuaderno.CuadernoApplication
 import cl.catalina.cuaderno.data.Cover
 import cl.catalina.cuaderno.data.CoverPattern
+import cl.catalina.cuaderno.data.PdfImportException
 import cl.catalina.cuaderno.data.db.CategoryEntity
 import cl.catalina.cuaderno.data.db.NotebookEntity
 import cl.catalina.cuaderno.ink.PaperSpec
@@ -33,6 +34,9 @@ data class LibraryUiState(
     val query: String = "",
     val loaded: Boolean = false,
 )
+
+/** Importación de un PDF en curso o con error. */
+data class PdfImportState(val importing: Boolean = false, val error: String? = null)
 
 /** Búsqueda dentro de las notas (escritura reconocida y bloques de texto). */
 data class ContentSearchState(
@@ -61,6 +65,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _content = MutableStateFlow(ContentSearchState())
     val content: StateFlow<ContentSearchState> = _content
+
+    private val _pdfImport = MutableStateFlow(PdfImportState())
+    val pdfImport: StateFlow<PdfImportState> = _pdfImport
 
     val state: StateFlow<LibraryUiState> =
         combine(repo.categories, repo.notebooks, query) { cats, notebooks, q ->
@@ -131,6 +138,31 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun moveNotebook(id: Long, categoryId: Long?) = launch { repo.moveNotebook(id, categoryId) }
     fun duplicateNotebook(id: Long) = launch { repo.duplicateNotebook(id) }
     fun deleteNotebook(id: Long) = launch { repo.deleteNotebook(id) }
+
+    /**
+     * Crea un cuaderno a partir del PDF elegido (en la primera categoría) y lo abre.
+     * El texto del PDF se indexa después en segundo plano, para la búsqueda global.
+     */
+    fun importPdf(uri: Uri, onCreated: (Long) -> Unit) {
+        if (_pdfImport.value.importing) return
+        _pdfImport.value = PdfImportState(importing = true)
+        viewModelScope.launch {
+            try {
+                val id = repo.importPdf(uri, state.value.categories.firstOrNull()?.id)
+                _pdfImport.value = PdfImportState()
+                IndexWorker.schedule(getApplication(), delaySeconds = 2)
+                onCreated(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PdfImportException) {
+                _pdfImport.value = PdfImportState(error = e.message)
+            } catch (e: Exception) {
+                _pdfImport.value = PdfImportState(error = "No se pudo importar el PDF.")
+            }
+        }
+    }
+
+    fun dismissPdfError() { _pdfImport.value = PdfImportState() }
 
     /** Copia una imagen del Photo Picker al almacenamiento interno; null si falla. */
     suspend fun importCoverImage(uri: Uri): String? = runCatching { repo.files.importCoverImage(uri) }.getOrNull()

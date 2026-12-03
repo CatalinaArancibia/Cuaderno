@@ -20,6 +20,11 @@ class Viewport(private val density: Float) {
 
     private var viewW = 0f
     private var viewH = 0f
+    /** Tamaño de la página en puntos (A4 salvo páginas de PDF, que conservan su tamaño). */
+    var pageW = PageGeometry.WIDTH
+        private set
+    var pageH = PageGeometry.HEIGHT
+        private set
     private val side get() = 24f * density
     private val top get() = 80f * density // espacio para la barra flotante
     private val values = FloatArray(9)
@@ -34,12 +39,29 @@ class Viewport(private val density: Float) {
     fun setViewSize(w: Int, h: Int) {
         viewW = w.toFloat()
         viewH = h.toFloat()
-        fitScale = min((viewW - 2 * side) / PageGeometry.WIDTH, (viewH - top - side) / PageGeometry.HEIGHT)
+        updateFitScale()
         fit()
     }
 
+    /** Cambia el tamaño de la página (otra página con otro tamaño) y vuelve a "ajustar". */
+    fun setPageSize(w: Float, h: Float) {
+        pageW = w
+        pageH = h
+        if (viewW > 0f) {
+            updateFitScale()
+            fit()
+        }
+    }
+
+    private fun updateFitScale() {
+        fitScale = fitScaleFor(pageW, pageH)
+    }
+
+    /** Escala de "ajustar" que tendría una página de [w] × [h] puntos (para pre-renderizar). */
+    fun fitScaleFor(w: Float, h: Float): Float = min((viewW - 2 * side) / w, (viewH - top - side) / h)
+
     fun fit() {
-        val left = (viewW - PageGeometry.WIDTH * fitScale) / 2f
+        val left = (viewW - pageW * fitScale) / 2f
         pageToView.setScale(fitScale, fitScale)
         pageToView.postTranslate(left, top)
         clampPan()
@@ -62,8 +84,8 @@ class Viewport(private val density: Float) {
     private fun clampPan() {
         pageToView.getValues(values)
         val s = values[Matrix.MSCALE_X]
-        val pageW = PageGeometry.WIDTH * s
-        val pageH = PageGeometry.HEIGHT * s
+        val pageW = this.pageW * s
+        val pageH = this.pageH * s
         var tx = values[Matrix.MTRANS_X]
         var ty = values[Matrix.MTRANS_Y]
         tx = if (pageW <= viewW - 2 * side) (viewW - pageW) / 2f

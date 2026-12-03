@@ -4,6 +4,10 @@ import android.graphics.RectF
 import cl.catalina.cuaderno.search.SearchResult
 import cl.catalina.cuaderno.search.SearchText
 import android.content.Context
+import android.net.Uri
+import cl.catalina.cuaderno.pdf.PdfDocumentReader
+import cl.catalina.cuaderno.pdf.PdfPageSize
+import kotlinx.coroutines.withContext
 import android.util.Log
 import androidx.room.withTransaction
 import cl.catalina.cuaderno.data.db.CategoryEntity
@@ -180,6 +184,69 @@ class NotebookRepository(
         val nb = lib.notebook(id) ?: return
         lib.deleteNotebook(id) // páginas y elementos se borran en cascada
         files.deleteCover(nb.coverImage)
+        // El PDF se borra solo si ninguna copia del cuaderno lo sigue usando.
+        nb.sourcePdf?.let { if (lib.notebooksUsingPdf(it) == 0) files.deletePdf(it) }
+    }
+
+    /**
+     * Crea un cuaderno a partir de un PDF: copia el archivo a files/pdfs/, crea una página por cada
+     * página del PDF (con su tamaño) y usa la primera como portada. Devuelve el id del cuaderno.
+     * Lanza [PdfImportException] con un mensaje para mostrar si el PDF no se puede usar.
+     */
+    suspend fun importPdf(uri: Uri, categoryId: Long?): Long = withContext(Dispatchers.IO) {
+        val pdfName = try {
+            files.importPdf(uri)
+        } catch (e: Exception) {
+            throw PdfImportException("No se pudo copiar el archivo.", e)
+        }
+        var coverName: String? = null
+        try {
+            val sizes: List<PdfPageSize>
+            PdfDocumentReader(files.pdfFile(pdfName)).use { doc ->
+                if (doc.pageCount == 0) throw PdfImportException("El PDF no tiene páginas.")
+                sizes = doc.pageSizes()
+                coverName = runCatching {
+                    val bmp = doc.renderThumbnail(0, COVER_WIDTH_PX)
+                    files.saveCoverBitmap(bmp).also { bmp.recycle() }
+                }.getOrNull()
+            }
+            val name = files.displayName(uri) ?: "PDF importado"
+            db.withTransaction {
+                val now = System.currentTimeMillis()
+                val id = lib.insertNotebook(
+                    NotebookEntity(
+                        name = name,
+                        categoryId = categoryId,
+                        position = lib.maxNotebookPosition(categoryId) + 1,
+                        coverKind = if (coverName != null) "IMAGE" else "COLOR",
+                        coverColor = Cover.default.color,
+                        coverPattern = Cover.default.pattern.name,
+                        coverImage = coverName,
+                        paperType = PaperType.BLANK.name,
+                        paperColor = PaperColor.WHITE.name,
+                        sourcePdf = pdfName,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                )
+                val pages = sizes.mapIndexed { i, s ->
+                    PageEntity(
+                        notebookId = id, position = i, pdfPageIndex = i,
+                        width = s.width, height = s.height, updatedAt = now,
+                    )
+                }
+                pages.chunked(CHUNK).forEach { pageDao.insertAll(it) }
+                id
+            }
+        } catch (e: Exception) {
+            files.deletePdf(pdfName)
+            files.deleteCover(coverName)
+            when (e) {
+                is PdfImportException -> throw e
+                is SecurityException -> throw PdfImportException("El PDF está protegido con contraseña.", e)
+                else -> throw PdfImportException("El archivo no es un PDF válido o está dañado.", e)
+            }
+        }
     }
 
     /** Cambia la hoja de una sola página. */
@@ -299,7 +366,12 @@ class NotebookRepository(
 
     private companion object {
         const val TAG = "NotebookRepository"
+        /** Ancho (px) de la portada generada con la primera página de un PDF. */
+        const val COVER_WIDTH_PX = 600
         /** SQLite limita los parámetros por consulta; se escribe en tandas. */
         const val CHUNK = 400
     }
 }
+
+/** Error al importar un PDF, con un mensaje listo para mostrar. */
+class PdfImportException(message: String, cause: Throwable? = null) : Exception(message, cause)

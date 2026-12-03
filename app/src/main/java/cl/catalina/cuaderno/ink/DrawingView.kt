@@ -34,6 +34,9 @@ import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.StrokePoint
 import cl.catalina.cuaderno.ink.model.StrokeStyle
 import cl.catalina.cuaderno.ink.model.TextElement
+import cl.catalina.cuaderno.pdf.PdfBitmap
+import cl.catalina.cuaderno.pdf.PdfPageRef
+import cl.catalina.cuaderno.pdf.PdfRenderService
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.math.abs
@@ -46,7 +49,8 @@ import kotlin.math.roundToInt
  * Lienzo de dibujo (una View clásica de Android, que Compose muestra con AndroidView).
  *
  * Capas, de abajo hacia arriba:
- *  1. [baseCache]: mesa + hoja (con su patrón) + elementos "bajo la tinta" (destacador).
+ *  1. [baseCache]: mesa + hoja (con su patrón, o la página del PDF de fondo) + elementos
+ *     "bajo la tinta" (destacador).
  *  2. el elemento de destacador en curso.
  *  3. [inkCache]: el resto de los elementos (transparente donde no hay nada).
  *  4. el elemento en curso, el cursor del borrador y el lazo.
@@ -111,6 +115,10 @@ class DrawingView(context: Context) : View(context) {
         onHighlightsDismissed = null
         onUndoGesture = null
         onRedoGesture = null
+        // El lienzo sigue vivo en la biblioteca: se suelta el PDF para no ocupar memoria.
+        pdfRef = null
+        pdfFull = null
+        pdfDetail = null
     }
 
     fun resetZoom() {
@@ -160,9 +168,39 @@ class DrawingView(context: Context) : View(context) {
         if (spec == paper) return
         paper = spec
         pagePaint.color = spec.color.argb
-        rebuildCaches()
-        renderOverview(null)
-        invalidate()
+        rebuildCachesSoon()
+    }
+
+    /**
+     * Tamaño de la página (en puntos) y página de PDF de fondo (null = hoja normal).
+     * Si cambia el tamaño, la vista vuelve a "ajustar" la página completa.
+     */
+    fun setPageSetup(width: Float, height: Float, pdf: PdfPageRef?) {
+        val sizeChanged = width != pageRect.width() || height != pageRect.height()
+        if (!sizeChanged && pdf == pdfRef) return
+        if (pdf != pdfRef) {
+            pdfRef = pdf
+            pdfFull = null
+            pdfDetail = null
+            PdfRenderService.cancelDetail()
+        }
+        if (sizeChanged) {
+            pageRect.set(0f, 0f, width, height)
+            viewport.setPageSize(width, height)
+            createOverview()
+            reportSelectionRect()
+        }
+        // Si la página ya está en la caché de PDF, se ve en este mismo cuadro.
+        pdf?.let { ref -> PdfRenderService.cachedFull(ref, viewport.fitScale)?.let { pdfFull = it } }
+        rebuildCachesSoon()
+        requestPdfFull()
+    }
+
+    /** Siguiente página del PDF a pre-renderizar (para pasar de página sin esperar). */
+    fun prefetchPdf(ref: PdfPageRef?, width: Float, height: Float) {
+        if (ref == null || this.width == 0) return
+        val s = viewport.fitScaleFor(width, height)
+        if (s > 0f) PdfRenderService.prefetchFull(ref, width, height, s)
     }
 
     // ------------------------------------------------------------------ estado
@@ -212,6 +250,26 @@ class DrawingView(context: Context) : View(context) {
     private val selPath = Path()
 
     private val pageRect = RectF(0f, 0f, PageGeometry.WIDTH, PageGeometry.HEIGHT)
+
+    // PDF de fondo: la página completa (a la escala de "ajustar") y, con zoom, la parte visible
+    // en alta resolución. Se renderizan en otro hilo (PdfRenderService) y llegan después.
+    private var pdfRef: PdfPageRef? = null
+    private var pdfFull: PdfBitmap? = null
+    private var pdfDetail: PdfBitmap? = null
+    private val pdfPagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        setShadowLayer(6f * density, 0f, 2f * density, 0x40000000)
+    }
+    private val pdfDst = RectF()
+    private var cachesDirty = false
+    private val rebuildRunnable = Runnable {
+        if (cachesDirty) {
+            rebuildCaches()
+            renderOverview(null)
+            reportSelectionRect()
+            invalidate()
+        }
+    }
     private val mapBuf = FloatArray(2)
     private val tmpMatrix = Matrix()
     private val tmpRectF = RectF()
@@ -353,6 +411,7 @@ class DrawingView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         StylusInput.removeListener(hoverListener)
         removeCallbacks(holdRunnable)
+        removeCallbacks(rebuildRunnable)
         super.onDetachedFromWindow()
     }
 
@@ -376,16 +435,89 @@ class DrawingView(context: Context) : View(context) {
         liveLayerDirty = false
         baseCache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         inkCache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val s = viewport.fitScale
-        overview = Bitmap.createBitmap(
-            ceil(PageGeometry.WIDTH * s).toInt().coerceAtLeast(1),
-            ceil(PageGeometry.HEIGHT * s).toInt().coerceAtLeast(1),
-            Bitmap.Config.ARGB_8888,
-        )
-        overviewMatrix.setScale(s, s)
+        createOverview()
         rebuildCaches()
         renderOverview(null)
         reportSelectionRect()
+        requestPdfFull()
+    }
+
+    /** Miniatura de la página completa (para el pellizco), del tamaño de la página actual. */
+    private fun createOverview() {
+        if (width <= 0) return
+        val s = viewport.fitScale
+        overview?.recycle()
+        overview = Bitmap.createBitmap(
+            ceil(pageRect.width() * s).toInt().coerceAtLeast(1),
+            ceil(pageRect.height() * s).toInt().coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888,
+        )
+        overviewMatrix.setScale(s, s)
+    }
+
+    /** Pide regenerar las cachés una sola vez, aunque cambien varias cosas seguidas. */
+    private fun rebuildCachesSoon() {
+        cachesDirty = true
+        removeCallbacks(rebuildRunnable)
+        post(rebuildRunnable)
+    }
+
+    // ------------------------------------------------------------------ PDF de fondo
+
+    private fun requestPdfFull() {
+        val ref = pdfRef ?: return
+        if (width == 0) return
+        val scale = viewport.fitScale
+        if (pdfFull?.let { it.ref == ref && it.scale == scale } == true) return
+        PdfRenderService.requestFull(ref, pageRect.width(), pageRect.height(), scale) { result ->
+            if (result.ref != pdfRef) return@requestFull
+            pdfFull = result
+            renderLayer(Layer.BASE, null)
+            renderOverview(null)
+            invalidate()
+        }
+    }
+
+    /**
+     * Con zoom, pide la parte visible de la página en alta resolución (la página completa se vería
+     * borrosa). Se llama cada vez que se regeneran las cachés con una matriz nueva.
+     */
+    private fun requestPdfDetail() {
+        val ref = pdfRef ?: return
+        val scale = viewport.scale
+        if (scale <= viewport.fitScale * 1.15f) {
+            pdfDetail = null
+            return
+        }
+        // Rectángulo visible, en coordenadas de página, recortado a la página.
+        val visible = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        viewport.viewToPage.mapRect(visible)
+        if (!visible.intersect(pageRect)) return
+        val d = pdfDetail
+        if (d != null && d.ref == ref && d.scale == scale && d.region.contains(visible)) return
+        PdfRenderService.requestDetail(ref, visible, scale) { result ->
+            if (result.ref != pdfRef || result.scale != viewport.scale || mode == Mode.TRANSFORM) return@requestDetail
+            pdfDetail = result
+            renderLayer(Layer.BASE, result.region)
+            invalidate()
+        }
+    }
+
+    /** Dibuja la página del PDF (en coordenadas de página) sobre el lienzo [c]. */
+    private fun drawPdf(c: Canvas, detail: Boolean) {
+        pdfFull?.let { c.drawBitmap(it.bitmap, null, pageRect, bitmapPaint) }
+        if (!detail) return
+        val d = pdfDetail ?: return
+        // El detalle solo sirve con la escala para la que se renderizó.
+        if (d.ref != pdfRef || abs(d.scale - matrixScale(cacheMatrix)) > 0.001f * d.scale) return
+        pdfDst.set(d.region)
+        c.drawBitmap(d.bitmap, null, pdfDst, bitmapPaint)
+    }
+
+    private val scaleValues = FloatArray(9)
+    private fun matrixScale(m: Matrix): Float {
+        m.getValues(scaleValues)
+        return scaleValues[Matrix.MSCALE_X]
     }
 
     private enum class Layer { BASE, INK }
@@ -393,9 +525,11 @@ class DrawingView(context: Context) : View(context) {
     /** Regenera las cachés completas para la matriz actual. */
     private fun rebuildCaches() {
         cachesStale = false
+        cachesDirty = false
         cacheMatrix.set(viewport.pageToView)
         renderLayer(Layer.BASE, null)
         renderLayer(Layer.INK, null)
+        requestPdfDetail()
     }
 
     /** Repinta solo [region] (coordenadas de página) en todas las cachés. */
@@ -418,8 +552,13 @@ class DrawingView(context: Context) : View(context) {
         if (layer == Layer.BASE) c.drawColor(deskColor) else c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         c.concat(cacheMatrix)
         if (layer == Layer.BASE) {
-            c.drawRect(pageRect, pagePaint)
-            PaperRenderer.drawPattern(c, paper, paperPaint)
+            if (pdfRef != null) {
+                c.drawRect(pageRect, pdfPagePaint)
+                drawPdf(c, detail = true)
+            } else {
+                c.drawRect(pageRect, pagePaint)
+                PaperRenderer.drawPattern(c, paper, paperPaint, pageRect.width(), pageRect.height())
+            }
         }
         c.clipRect(pageRect)
         val wantUnder = layer == Layer.BASE
@@ -436,8 +575,13 @@ class DrawingView(context: Context) : View(context) {
         val c = Canvas(bmp)
         c.concat(overviewMatrix)
         if (region != null) c.clipRect(region)
-        c.drawColor(paper.color.argb)
-        PaperRenderer.drawPattern(c, paper, paperPaint)
+        if (pdfRef != null) {
+            c.drawColor(Color.WHITE)
+            drawPdf(c, detail = false)
+        } else {
+            c.drawColor(paper.color.argb)
+            PaperRenderer.drawPattern(c, paper, paperPaint, pageRect.width(), pageRect.height())
+        }
         for (pass in 0..1) {
             for (e in elements) {
                 if (e.underInk != (pass == 0)) continue
@@ -1264,6 +1408,7 @@ class DrawingView(context: Context) : View(context) {
         if (hypot(cx - pinchStartCx, cy - pinchStartCy) > touchSlop || kotlin.math.abs(sp - pinchStartSpan) > touchSlop) {
             pinchCandidate = false
             mode = Mode.TRANSFORM
+            PdfRenderService.cancelDetail()
             cursorX = Float.NaN
             onSelectionRect?.invoke(null)
             pinchPrevCx = cx; pinchPrevCy = cy; pinchPrevSpan = sp

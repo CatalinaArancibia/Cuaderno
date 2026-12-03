@@ -82,11 +82,20 @@ data class PageEntity(
     val paperColor: String? = null,
     /** Página del PDF de origen que va de fondo (Fase 9); null = hoja normal. */
     val pdfPageIndex: Int? = null,
+    /**
+     * Tamaño de la página en puntos (v3). Las hojas normales son A4 (595 × 842); las páginas de un
+     * PDF conservan el tamaño de su página del PDF (p. ej., una diapositiva horizontal).
+     */
+    @ColumnInfo(defaultValue = "595.0") val width: Float = PAGE_A4_WIDTH,
+    @ColumnInfo(defaultValue = "842.0") val height: Float = PAGE_A4_HEIGHT,
     /** Marcador opcional (Fase 11). */
     val bookmarkName: String? = null,
     val bookmarkColor: Int? = null,
     val updatedAt: Long = 0,
 )
+
+const val PAGE_A4_WIDTH = 595f
+const val PAGE_A4_HEIGHT = 842f
 
 /**
  * Un elemento de una página (por ahora solo trazos). [data] lleva el contenido codificado en

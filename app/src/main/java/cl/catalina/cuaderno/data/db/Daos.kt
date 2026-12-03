@@ -71,6 +71,10 @@ interface LibraryDao {
 
     @Query("SELECT COUNT(*) FROM notebooks")
     suspend fun notebookCount(): Int
+
+    /** Cuántos cuadernos usan este PDF (al duplicar un cuaderno, la copia comparte el archivo). */
+    @Query("SELECT COUNT(*) FROM notebooks WHERE sourcePdf = :name")
+    suspend fun notebooksUsingPdf(name: String): Int
 }
 
 @Dao
@@ -90,6 +94,17 @@ interface PageDao {
 
     @Insert
     suspend fun insert(page: PageEntity): Long
+
+    @Insert
+    suspend fun insertAll(pages: List<PageEntity>)
+
+    /** PDF de fondo de una página (para indexar su texto); null si es una hoja normal. */
+    @Query(
+        """SELECT n.sourcePdf AS pdfFile, p.pdfPageIndex AS pdfPageIndex FROM pages p
+           JOIN notebooks n ON n.id = p.notebookId
+           WHERE p.id = :pageId AND p.pdfPageIndex IS NOT NULL AND n.sourcePdf IS NOT NULL""",
+    )
+    suspend fun pdfOfPage(pageId: Long): PagePdf?
 
     @Query("DELETE FROM pages WHERE id = :id")
     suspend fun delete(id: Long)
@@ -123,6 +138,9 @@ interface ElementDao {
     @Query("SELECT MAX(id) FROM elements")
     suspend fun maxId(): Long?
 }
+
+/** El PDF (nombre en files/pdfs/) y la página que van de fondo en una página del cuaderno. */
+class PagePdf(val pdfFile: String, val pdfPageIndex: Int)
 
 /** Un resultado de la búsqueda global. */
 class SearchHit(

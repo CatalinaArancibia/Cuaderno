@@ -5,7 +5,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cl.catalina.cuaderno.CuadernoApplication
 import cl.catalina.cuaderno.data.db.NotebookEntity
+import cl.catalina.cuaderno.data.db.PAGE_A4_HEIGHT
+import cl.catalina.cuaderno.data.db.PAGE_A4_WIDTH
 import cl.catalina.cuaderno.data.db.PageEntity
+import cl.catalina.cuaderno.pdf.PdfPageRef
+import cl.catalina.cuaderno.pdf.PdfRenderService
 import cl.catalina.cuaderno.editor.ElementClipboard
 import cl.catalina.cuaderno.editor.ElementTransform
 import cl.catalina.cuaderno.editor.UndoHistory
@@ -73,6 +77,15 @@ data class NotebookUiState(
     val paper: PaperSpec = PaperSpec(),
     /** ¿La página actual tiene una hoja distinta a la del cuaderno? */
     val pageHasOwnPaper: Boolean = false,
+    /** Tamaño de la página actual en puntos (A4, o el de su página del PDF). */
+    val pageWidth: Float = PAGE_A4_WIDTH,
+    val pageHeight: Float = PAGE_A4_HEIGHT,
+    /** Página del PDF de fondo (null = hoja normal con su patrón). */
+    val pdf: PdfPageRef? = null,
+    /** La página siguiente, si es de PDF, para pre-renderizarla. */
+    val nextPdf: PdfPageRef? = null,
+    val nextPageWidth: Float = PAGE_A4_WIDTH,
+    val nextPageHeight: Float = PAGE_A4_HEIGHT,
 )
 
 /**
@@ -188,6 +201,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun close() {
         if (notebookId != null) IndexWorker.schedule(getApplication())
+        if (_notebook.value.notebook?.sourcePdf != null) PdfRenderService.release()
         dismissHighlights()
         openJob?.cancel()
         loadJob?.cancel()
@@ -234,12 +248,26 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val page = pages.getOrNull(_notebook.value.pageIndex) ?: return
         val type = page.paperType ?: nb.paperType
         val color = page.paperColor ?: nb.paperColor
+        val next = pages.getOrNull(_notebook.value.pageIndex + 1)
         _notebook.update {
             it.copy(
                 paper = PaperSpec(PaperType.from(type), PaperColor.from(color)),
                 pageHasOwnPaper = page.paperType != null,
+                pageWidth = page.width,
+                pageHeight = page.height,
+                pdf = pdfRef(nb, page),
+                nextPdf = next?.let { n -> pdfRef(nb, n) },
+                nextPageWidth = next?.width ?: PAGE_A4_WIDTH,
+                nextPageHeight = next?.height ?: PAGE_A4_HEIGHT,
             )
         }
+    }
+
+    /** La página del PDF que va de fondo en [page], o null si es una hoja normal. */
+    private fun pdfRef(nb: NotebookEntity, page: PageEntity): PdfPageRef? {
+        val file = nb.sourcePdf ?: return null
+        val index = page.pdfPageIndex ?: return null
+        return PdfPageRef(repo.files.pdfFile(file), index)
     }
 
     /** Cambia la hoja solo de la página actual. */

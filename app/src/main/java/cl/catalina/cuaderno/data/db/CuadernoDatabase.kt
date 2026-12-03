@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CategoryEntity::class, NotebookEntity::class, PageEntity::class, ElementEntity::class,
         PageIndexEntity::class, PageTextFts::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class CuadernoDatabase : RoomDatabase() {
@@ -35,7 +35,7 @@ abstract class CuadernoDatabase : RoomDatabase() {
             Room.databaseBuilder(context, CuadernoDatabase::class.java, FILE_NAME)
                 // WAL: las escrituras no bloquean las lecturas y son más resistentes a cierres bruscos.
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
 
         /** v1 → v2 (Fase 8): tablas del índice de búsqueda. No toca los datos existentes. */
@@ -49,6 +49,17 @@ abstract class CuadernoDatabase : RoomDatabase() {
                         "ON UPDATE NO ACTION ON DELETE CASCADE )",
                 )
                 db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `page_text_fts` USING FTS4(`normalized` TEXT NOT NULL)")
+            }
+        }
+
+        /**
+         * v2 → v3 (Fase 9): ancho y alto de cada página. Las páginas existentes quedan en A4,
+         * que es lo que medían hasta ahora. No toca ningún trazo.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `pages` ADD COLUMN `width` REAL NOT NULL DEFAULT 595.0")
+                db.execSQL("ALTER TABLE `pages` ADD COLUMN `height` REAL NOT NULL DEFAULT 842.0")
             }
         }
     }

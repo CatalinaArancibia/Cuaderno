@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -13,7 +14,7 @@ import kotlin.math.roundToInt
 
 /**
  * Archivos de la app en el almacenamiento interno (files/), que nadie más puede leer y que no
- * necesitan permisos. Por ahora solo portadas; luego imágenes y PDFs.
+ * necesitan permisos: portadas (files/covers/) y PDFs importados (files/pdfs/).
  */
 class FileStore(private val context: Context) {
 
@@ -59,6 +60,49 @@ class FileStore(private val context: Context) {
     fun deleteCover(name: String?) {
         if (name != null) coverFile(name).delete()
     }
+
+    /** Guarda un bitmap como portada (p. ej., la primera página de un PDF). Devuelve el nombre. */
+    fun saveCoverBitmap(bmp: Bitmap): String {
+        val name = "cover_${UUID.randomUUID()}.jpg"
+        coverFile(name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        return name
+    }
+
+    // ------------------------------------------------------------------ PDFs (Fase 9)
+
+    // Sin mkdirs() aquí: pdfFile() se usa desde el hilo principal y no debe tocar el disco.
+    private val pdfsDir: File by lazy { File(context.filesDir, "pdfs") }
+
+    fun pdfFile(name: String): File = File(pdfsDir, name)
+
+    /**
+     * Copia el PDF elegido en el selector de documentos a files/pdfs/ (el permiso de lectura que da
+     * el selector es temporal; la copia queda para siempre). Devuelve el nombre del archivo nuevo.
+     */
+    suspend fun importPdf(uri: Uri): String = withContext(Dispatchers.IO) {
+        val name = "pdf_${UUID.randomUUID()}.pdf"
+        pdfsDir.mkdirs()
+        val target = pdfFile(name)
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: error("No se pudo abrir el archivo")
+            input.use { inp -> target.outputStream().use { inp.copyTo(it) } }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+        name
+    }
+
+    fun deletePdf(name: String?) {
+        if (name != null) pdfFile(name).delete()
+    }
+
+    /** Nombre visible del archivo elegido (sin ".pdf"), o null si el sistema no lo informa. */
+    fun displayName(uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()?.removeSuffix(".pdf")?.removeSuffix(".PDF")?.takeIf { it.isNotBlank() }
 
     private companion object {
         const val MAX_COVER_PX = 1200

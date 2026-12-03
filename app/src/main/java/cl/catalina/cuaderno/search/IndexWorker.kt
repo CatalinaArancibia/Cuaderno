@@ -13,6 +13,7 @@ import cl.catalina.cuaderno.data.db.PageIndexEntity
 import cl.catalina.cuaderno.data.db.PageTextFts
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.TextElement
+import cl.catalina.cuaderno.pdf.PdfDocumentReader
 import cl.catalina.cuaderno.recognition.TextConversion
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
@@ -28,13 +29,28 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as CuadernoApplication
+        val modelReady = runCatching { app.recognizer.isModelDownloaded() }.getOrDefault(false)
+
+        app.database.searchDao().deleteOrphanFts()
+        // PDFs abiertos durante este trabajo (las páginas de un mismo PDF suelen venir seguidas).
+        val pdfs = HashMap<String, PdfDocumentReader?>()
+        try {
+            return indexPending(app, modelReady, pdfs)
+        } finally {
+            pdfs.values.forEach { it?.close() }
+        }
+    }
+
+    private suspend fun indexPending(
+        app: CuadernoApplication,
+        modelReady: Boolean,
+        pdfs: HashMap<String, PdfDocumentReader?>,
+    ): Result {
         val db = app.database
         val dao = db.searchDao()
+        val pageDao = db.pageDao()
         val repo = app.repository
         val recognizer = app.recognizer
-        val modelReady = runCatching { recognizer.isModelDownloaded() }.getOrDefault(false)
-
-        dao.deleteOrphanFts()
         // Repite mientras queden páginas pendientes (también las que se editen durante el trabajo).
         while (!isStopped) {
             val batch = dao.pagesToIndex(modelReady, BATCH)
@@ -69,7 +85,20 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                     val b = t.bounds
                     regions += IndexRegion(t.text, b.left, b.top, b.right, b.bottom)
                 }
-                // (Fase 9: aquí se sumará el texto de la página del PDF de fondo.)
+                // Texto de la página del PDF de fondo (Android 15+; ver PdfDocumentReader.textLines).
+                pageDao.pdfOfPage(pageId)?.let { pdf ->
+                    val reader = pdfs.getOrPut(pdf.pdfFile) {
+                        runCatching { PdfDocumentReader(repo.files.pdfFile(pdf.pdfFile)) }
+                            .onFailure { Log.w(TAG, "No se pudo abrir ${pdf.pdfFile}", it) }
+                            .getOrNull()
+                    }
+                    val lines = reader?.let { r ->
+                        runCatching { r.textLines(pdf.pdfPageIndex) }
+                            .onFailure { Log.w(TAG, "Sin texto en la página ${pdf.pdfPageIndex} de ${pdf.pdfFile}", it) }
+                            .getOrDefault(emptyList())
+                    }.orEmpty()
+                    for (l in lines) regions += IndexRegion(l.text, l.bounds.left, l.bounds.top, l.bounds.right, l.bounds.bottom)
+                }
 
                 val text = regions.joinToString("\n") { it.text }
                 db.withTransaction {

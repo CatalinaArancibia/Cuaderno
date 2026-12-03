@@ -139,6 +139,8 @@ fun EditorScreen(
             view.lineStyle = tools.lineStyle
             view.shapesEnabled = tools.shapesEnabled
             view.inputEnabled = page.loaded
+            view.setPageSetup(nb.pageWidth, nb.pageHeight, nb.pdf)
+            view.prefetchPdf(nb.nextPdf, nb.nextPageWidth, nb.nextPageHeight)
             view.setPaper(nb.paper)
             view.setElements(page.elements)
             view.setSelection(selectedIds)
@@ -210,7 +212,8 @@ fun EditorScreen(
                 onClearPage = { vm.clearPage() },
                 canPaste = clipboard.isNotEmpty(),
                 onPaste = vm::paste,
-                onPaper = { showPaper = true },
+                // En una página de PDF el fondo es el PDF: no hay tipo de hoja que elegir.
+                onPaper = if (nb.pdf == null) ({ showPaper = true }) else null,
                 onFitPage = { view.resetZoom() },
                 onOpenSettings = { showSettings = true },
                 onOpenDiagnostics = onOpenDiagnostics,
@@ -402,7 +405,7 @@ private fun Toolbar(
     onClearPage: () -> Unit,
     canPaste: Boolean,
     onPaste: () -> Unit,
-    onPaper: () -> Unit,
+    onPaper: (() -> Unit)?,
     onFitPage: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -544,7 +547,9 @@ private fun Toolbar(
                         enabled = canPaste,
                         onClick = { menuOpen = false; onPaste() },
                     )
-                    DropdownMenuItem(text = { Text("Tipo de hoja…") }, onClick = { menuOpen = false; onPaper() })
+                    if (onPaper != null) {
+                        DropdownMenuItem(text = { Text("Tipo de hoja…") }, onClick = { menuOpen = false; onPaper() })
+                    }
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text("Ajustar página a la pantalla") }, onClick = { menuOpen = false; onFitPage() })
                     DropdownMenuItem(text = { Text("Ajustes") }, onClick = { menuOpen = false; onOpenSettings() })

@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.library
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +30,9 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -82,6 +86,11 @@ fun LibraryScreen(
 ) {
     val state by vm.state.collectAsState()
     val content by vm.content.collectAsState()
+    val pdfImport by vm.pdfImport.collectAsState()
+    // Selector de documentos del sistema: no necesita permisos de almacenamiento.
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importPdf(uri, onOpenNotebook)
+    }
     var dialog by remember { mutableStateOf<LibraryDialog?>(null) }
     val searching = state.query.isNotBlank()
 
@@ -90,6 +99,7 @@ fun LibraryScreen(
             TopAppBar(
                 title = { Text("Mis cuadernos") },
                 actions = {
+                    TextButton(onClick = { pdfPicker.launch(arrayOf("application/pdf")) }) { Text("Importar PDF") }
                     TextButton(onClick = { dialog = LibraryDialog.NewCategory }) { Text("Nueva categoría") }
                     IconButton(onClick = onOpenDiagnostics) { Icon(Icons.Filled.Info, "Diagnóstico del lápiz") }
                 },
@@ -178,6 +188,23 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (pdfImport.importing) {
+        AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            title = { Text("Importando PDF…") },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+        )
+    }
+    pdfImport.error?.let { msg ->
+        AlertDialog(
+            onDismissRequest = vm::dismissPdfError,
+            confirmButton = { TextButton(onClick = vm::dismissPdfError) { Text("Aceptar") } },
+            title = { Text("No se pudo importar") },
+            text = { Text(msg) },
+        )
     }
 
     val dismiss = { dialog = null }
