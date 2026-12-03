@@ -5,8 +5,8 @@ import cl.catalina.cuaderno.ink.model.InkTool
 /** Modos del borrador: círculo (borra lo que toca) o lazo (borra lo que encierra). */
 enum class EraserMode { CIRCLE, LASSO }
 
-/** Qué está elegido en la barra: una herramienta de tinta, la línea divisoria o el borrador. */
-enum class ToolSelection { INK, LINE, ERASER }
+/** Qué está elegido en la barra: tinta, línea divisoria, borrador o lazo de selección. */
+enum class ToolSelection { INK, LINE, ERASER, SELECT }
 
 /** Valores por defecto, rangos y paletas de cada herramienta. */
 object ToolDefaults {

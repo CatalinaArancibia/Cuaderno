@@ -17,6 +17,8 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import cl.catalina.cuaderno.editor.Affine
+import cl.catalina.cuaderno.editor.ElementTransform
 import cl.catalina.cuaderno.editor.Geometry
 import cl.catalina.cuaderno.editor.ShapeRecognizer
 import cl.catalina.cuaderno.input.MultiFingerTapDetector
@@ -32,8 +34,11 @@ import cl.catalina.cuaderno.ink.model.StrokePoint
 import cl.catalina.cuaderno.ink.model.StrokeStyle
 import java.util.Collections
 import java.util.IdentityHashMap
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * Lienzo de dibujo (una View clásica de Android, que Compose muestra con AndroidView).
@@ -61,6 +66,12 @@ class DrawingView(context: Context) : View(context) {
     var onElementAdded: ((PageElement) -> Unit)? = null
     /** Elementos borrados en un gesto (se registra como un solo paso de deshacer). */
     var onElementsErased: ((Set<PageElement>) -> Unit)? = null
+    /** Resultado del lazo de selección (vacío = se tocó fuera y se deseleccionó). */
+    var onSelectionChanged: ((Set<Long>) -> Unit)? = null
+    /** Los elementos seleccionados se movieron, escalaron o giraron (mismos ids, objetos nuevos). */
+    var onSelectionTransformed: ((List<PageElement>) -> Unit)? = null
+    /** Rectángulo de la selección en coordenadas de la vista (para ubicar el menú); null = ocultar. */
+    var onSelectionRect: ((RectF?) -> Unit)? = null
     var onUndoGesture: (() -> Unit)? = null
     var onRedoGesture: (() -> Unit)? = null
 
@@ -82,6 +93,7 @@ class DrawingView(context: Context) : View(context) {
     fun resetZoom() {
         viewport.fit()
         rebuildCaches()
+        reportSelectionRect()
         invalidate()
     }
 
@@ -91,8 +103,26 @@ class DrawingView(context: Context) : View(context) {
             return
         }
         elements = list
+        updateSelectedElements()
         rebuildCaches()
         renderOverview(null)
+        reportSelectionRect()
+        invalidate()
+    }
+
+    /**
+     * Elementos seleccionados: salen de las cachés y se dibujan "en vivo" encima, para poder
+     * moverlos sin redibujar el resto de la página.
+     */
+    fun setSelection(ids: Set<Long>) {
+        if (ids == selectedIds) return
+        val oldBounds = selectionBounds?.let { RectF(it) }
+        selectedIds = ids
+        updateSelectedElements()
+        val region = oldBounds ?: selectionBounds?.let { RectF(it) }
+        selectionBounds?.let { region?.union(it) }
+        region?.let { renderRegion(it) }
+        reportSelectionRect()
         invalidate()
     }
 
@@ -111,6 +141,38 @@ class DrawingView(context: Context) : View(context) {
     private val viewport = Viewport(density)
     private var elements: List<PageElement> = emptyList()
     private var paper = PaperSpec()
+
+    // Selección
+    private var selectedIds: Set<Long> = emptySet()
+    private var selectedElements: List<PageElement> = emptyList()
+    /** Rectángulo de la selección en coordenadas de página. */
+    private var selectionBounds: RectF? = null
+    /** Transformación en curso (mientras se arrastra); identidad si no hay gesto. */
+    private var selTransform = Affine.IDENTITY
+    private val selMatrix = Matrix()
+    private var selStartX = 0f // en página
+    private var selStartY = 0f
+    private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+        color = 0xFF1E88E5.toInt()
+        pathEffect = DashPathEffect(floatArrayOf(6f * density, 4f * density), 0f)
+    }
+    private val selFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x111E88E5 }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E88E5.toInt() }
+    private val handleRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+    }
+    private val selLassoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+        color = 0xFF1E88E5.toInt()
+        pathEffect = DashPathEffect(floatArrayOf(8f * density, 6f * density), 0f)
+    }
+    private val selLassoFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x141E88E5 }
+    private val selPath = Path()
 
     private val pageRect = RectF(0f, 0f, PageGeometry.WIDTH, PageGeometry.HEIGHT)
     private val mapBuf = FloatArray(2)
@@ -151,7 +213,7 @@ class DrawingView(context: Context) : View(context) {
     private val lassoPath = Path()
 
     // Gesto en curso
-    private enum class Mode { NONE, INK, LINE, ERASE, TRANSFORM }
+    private enum class Mode { NONE, INK, LINE, ERASE, TRANSFORM, SELECT_LASSO, SEL_MOVE, SEL_SCALE, SEL_ROTATE }
     private var mode = Mode.NONE
     private var activePointerId = NO_POINTER
     private var activeIsStylus = false
@@ -263,6 +325,7 @@ class DrawingView(context: Context) : View(context) {
         overviewMatrix.setScale(s, s)
         rebuildCaches()
         renderOverview(null)
+        reportSelectionRect()
     }
 
     private enum class Layer { BASE, INK }
@@ -301,6 +364,7 @@ class DrawingView(context: Context) : View(context) {
         val wantUnder = layer == Layer.BASE
         for (e in elements) {
             if (e.underInk != wantUnder) continue
+            if (e.id in selectedIds) continue
             if (region != null && !RectF.intersects(e.bounds, region)) continue
             ElementRenderer.draw(c, e, inkPaint)
         }
@@ -316,6 +380,7 @@ class DrawingView(context: Context) : View(context) {
         for (pass in 0..1) {
             for (e in elements) {
                 if (e.underInk != (pass == 0)) continue
+                if (e.id in selectedIds) continue
                 if (region != null && !RectF.intersects(e.bounds, region)) continue
                 ElementRenderer.draw(c, e, inkPaint)
             }
@@ -348,7 +413,9 @@ class DrawingView(context: Context) : View(context) {
         inkCache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
         if (!liveUnder) drawLive(canvas)
 
-        if (mode == Mode.ERASE && activeEraserMode == EraserMode.LASSO) drawLasso(canvas)
+        drawSelection(canvas)
+        if (mode == Mode.ERASE && activeEraserMode == EraserMode.LASSO) drawLasso(canvas, lassoFill, lassoPaint)
+        if (mode == Mode.SELECT_LASSO) drawLasso(canvas, selLassoFill, selLassoPaint)
         if (!cursorX.isNaN()) {
             val r = eraserSizeDp * density / 2f
             canvas.drawCircle(cursorX, cursorY, r, cursorFill)
@@ -379,6 +446,157 @@ class DrawingView(context: Context) : View(context) {
         baseCache?.let { canvas.drawBitmap(it, 0f, 0f, bitmapPaint) }
         inkCache?.let { canvas.drawBitmap(it, 0f, 0f, bitmapPaint) }
         canvas.restore()
+        drawSelection(canvas)
+    }
+
+    // ------------------------------------------------------------------ selección
+
+    private fun isSelecting() = mode == Mode.SEL_MOVE || mode == Mode.SEL_SCALE || mode == Mode.SEL_ROTATE
+
+    private fun updateSelectedElements() {
+        selectedElements = if (selectedIds.isEmpty()) emptyList() else elements.filter { it.id in selectedIds }
+        selectionBounds = selectedElements.takeIf { it.isNotEmpty() }?.let { list ->
+            RectF(list[0].bounds).also { r -> for (e in list) r.union(e.bounds) }
+        }
+    }
+
+    /** Dibuja los elementos seleccionados (con la transformación en curso) y su recuadro. */
+    private fun drawSelection(canvas: Canvas) {
+        val bounds = selectionBounds ?: return
+        selMatrix.setValues(selTransform.toMatrixValues())
+        canvas.save()
+        canvas.concat(viewport.pageToView)
+        canvas.clipRect(pageRect)
+        canvas.concat(selMatrix)
+        for (e in selectedElements) if (e.underInk) ElementRenderer.draw(canvas, e, inkPaint)
+        for (e in selectedElements) if (!e.underInk) ElementRenderer.draw(canvas, e, inkPaint)
+        canvas.restore()
+        if (mode == Mode.TRANSFORM) return
+
+        // Recuadro (girado/escalado junto con la selección mientras se arrastra).
+        val pad = SEL_PAD_DP * density / viewport.scale
+        val corners = floatArrayOf(
+            bounds.left - pad, bounds.top - pad, bounds.right + pad, bounds.top - pad,
+            bounds.right + pad, bounds.bottom + pad, bounds.left - pad, bounds.bottom + pad,
+        )
+        selMatrix.mapPoints(corners)
+        viewport.pageToView.mapPoints(corners)
+        selPath.reset()
+        selPath.moveTo(corners[0], corners[1])
+        for (i in 1 until 4) selPath.lineTo(corners[2 * i], corners[2 * i + 1])
+        selPath.close()
+        canvas.drawPath(selPath, selFill)
+        canvas.drawPath(selPath, selPaint)
+        if (isSelecting()) return
+        val r = HANDLE_DP * density
+        // Tirador de tamaño (esquina inferior derecha) y de giro (sobre el centro superior).
+        canvas.drawCircle(corners[4], corners[5], r, handlePaint)
+        canvas.drawCircle(corners[4], corners[5], r, handleRing)
+        val rx = (corners[0] + corners[2]) / 2f
+        val ry = corners[1] - ROTATE_OFFSET_DP * density
+        canvas.drawLine(rx, corners[1], rx, ry, selPaint)
+        canvas.drawCircle(rx, ry, r, handlePaint)
+        canvas.drawCircle(rx, ry, r, handleRing)
+    }
+
+    /** Recuadro de la selección en pantalla (sin margen ni giro en curso). */
+    private fun selectionViewRect(): RectF? {
+        val b = selectionBounds ?: return null
+        val pad = SEL_PAD_DP * density / viewport.scale
+        return RectF(b.left - pad, b.top - pad, b.right + pad, b.bottom + pad).also { viewport.pageToView.mapRect(it) }
+    }
+
+    private fun reportSelectionRect() {
+        onSelectionRect?.invoke(if (isSelecting() || mode == Mode.TRANSFORM) null else selectionViewRect())
+    }
+
+    private fun beginSelect(ev: MotionEvent, idx: Int) {
+        val vx = ev.getX(idx)
+        val vy = ev.getY(idx)
+        toPage(vx, vy)
+        selStartX = mapBuf[0]
+        selStartY = mapBuf[1]
+        val rect = selectionViewRect()
+        if (rect != null) {
+            val touch = HANDLE_TOUCH_DP * density
+            val rotX = rect.centerX()
+            val rotY = rect.top - ROTATE_OFFSET_DP * density
+            mode = when {
+                hypot(vx - rect.right, vy - rect.bottom) < touch -> Mode.SEL_SCALE
+                hypot(vx - rotX, vy - rotY) < touch -> Mode.SEL_ROTATE
+                rect.contains(vx, vy) -> Mode.SEL_MOVE
+                else -> Mode.SELECT_LASSO
+            }
+            if (mode != Mode.SELECT_LASSO) {
+                selTransform = Affine.IDENTITY
+                onSelectionRect?.invoke(null) // el menú se oculta mientras se arrastra
+                return
+            }
+            // Tocar fuera deselecciona y empieza un lazo nuevo.
+            onSelectionChanged?.invoke(emptySet())
+            setSelection(emptySet())
+        }
+        mode = Mode.SELECT_LASSO
+        lassoPoints.clear()
+        lassoPoints += selStartX; lassoPoints += selStartY
+    }
+
+    private fun updateSelect(vx: Float, vy: Float) {
+        toPage(vx, vy)
+        val px = mapBuf[0]
+        val py = mapBuf[1]
+        val b = selectionBounds
+        when (mode) {
+            Mode.SELECT_LASSO -> { lassoPoints += px; lassoPoints += py }
+            Mode.SEL_MOVE -> selTransform = Affine.translate(px - selStartX, py - selStartY)
+            Mode.SEL_SCALE -> if (b != null) {
+                // Escala proporcional con la esquina opuesta (superior izquierda) fija.
+                val d0 = hypot(selStartX - b.left, selStartY - b.top).coerceAtLeast(1f)
+                val minScale = (MIN_SELECTION_PT / maxOf(b.width(), b.height())).coerceAtMost(1f)
+                val s = (hypot(px - b.left, py - b.top) / d0).coerceIn(minScale, 20f)
+                selTransform = Affine.scale(s, b.left, b.top)
+            }
+            Mode.SEL_ROTATE -> if (b != null) {
+                val cx = b.centerX()
+                val cy = b.centerY()
+                val a0 = atan2(selStartY - cy, selStartX - cx)
+                val a1 = atan2(py - cy, px - cx)
+                var deg = Math.toDegrees((a1 - a0).toDouble()).toFloat()
+                // Se "imanta" a 0°, 90°, 180° y 270°.
+                val nearest = (deg / 90f).roundToInt() * 90f
+                if (abs(deg - nearest) < ROTATE_SNAP_DEG) deg = nearest
+                selTransform = Affine.rotate(deg, cx, cy)
+            }
+            else -> {}
+        }
+    }
+
+    private fun finishSelect() {
+        when (mode) {
+            Mode.SELECT_LASSO -> {
+                if (lassoPoints.size >= 6) {
+                    val poly = lassoPoints.toFloatArray()
+                    val bounds = Geometry.polygonBounds(poly)
+                    val ids = elements.filter { Geometry.elementInsideLasso(it, poly, bounds, 0.5f) }
+                        .mapTo(HashSet()) { it.id }
+                    setSelection(ids)
+                    onSelectionChanged?.invoke(ids)
+                }
+                lassoPoints.clear()
+            }
+            Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> {
+                val t = selTransform
+                selTransform = Affine.IDENTITY
+                if (!t.isIdentity) {
+                    val changed = selectedElements.map { ElementTransform.apply(it, t) }
+                    val byId = changed.associateBy { it.id }
+                    elements = elements.map { byId[it.id] ?: it }
+                    updateSelectedElements()
+                    onSelectionTransformed?.invoke(changed)
+                }
+            }
+            else -> {}
+        }
     }
 
     private fun drawLive(canvas: Canvas) {
@@ -396,7 +614,7 @@ class DrawingView(context: Context) : View(context) {
         canvas.restore()
     }
 
-    private fun drawLasso(canvas: Canvas) {
+    private fun drawLasso(canvas: Canvas, fill: Paint, stroke: Paint) {
         if (lassoPoints.size < 4) return
         lassoPath.reset()
         for (i in 0 until lassoPoints.size / 2) {
@@ -406,8 +624,8 @@ class DrawingView(context: Context) : View(context) {
             if (i == 0) lassoPath.moveTo(mapBuf[0], mapBuf[1]) else lassoPath.lineTo(mapBuf[0], mapBuf[1])
         }
         lassoPath.close()
-        canvas.drawPath(lassoPath, lassoFill)
-        canvas.drawPath(lassoPath, lassoPaint)
+        canvas.drawPath(lassoPath, fill)
+        canvas.drawPath(lassoPath, stroke)
     }
 
     // ------------------------------------------------------------------ entrada táctil
@@ -427,7 +645,8 @@ class DrawingView(context: Context) : View(context) {
         ev.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY or
             MotionEvent.BUTTON_SECONDARY) != 0
 
-    private fun isDrawingMode() = mode == Mode.INK || mode == Mode.LINE || mode == Mode.ERASE
+    private fun isDrawingMode() = mode == Mode.INK || mode == Mode.LINE || mode == Mode.ERASE ||
+        mode == Mode.SELECT_LASSO || isSelecting()
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
@@ -449,6 +668,16 @@ class DrawingView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_MOVE -> when (mode) {
+                Mode.SELECT_LASSO, Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> {
+                    if (!activeIsStylus && blocked) cancelActive()
+                    else {
+                        val idx = ev.findPointerIndex(activePointerId)
+                        if (idx >= 0) {
+                            updateSelect(ev.getX(idx), ev.getY(idx))
+                            invalidate()
+                        }
+                    }
+                }
                 Mode.INK, Mode.LINE, Mode.ERASE -> {
                     if (!activeIsStylus && blocked) {
                         cancelActive() // apareció el lápiz mientras "dibujaba" un dedo: era la palma
@@ -490,7 +719,8 @@ class DrawingView(context: Context) : View(context) {
                             when (mode) {
                                 Mode.INK -> if (snappedShape == null) addSamples(ev, idx)
                                 Mode.LINE -> updateLine(ev.getX(idx), ev.getY(idx))
-                                else -> eraseSamples(ev, idx)
+                                Mode.ERASE -> eraseSamples(ev, idx)
+                                else -> updateSelect(ev.getX(idx), ev.getY(idx))
                             }
                             finishActive()
                         }
@@ -555,6 +785,7 @@ class DrawingView(context: Context) : View(context) {
         cursorX = Float.NaN
         when {
             wantsEraser(ev, idx) -> beginErase(ev, idx)
+            selection == ToolSelection.SELECT -> beginSelect(ev, idx)
             selection == ToolSelection.LINE -> {
                 mode = Mode.LINE
                 toPage(ev.getX(idx), ev.getY(idx))
@@ -585,6 +816,7 @@ class DrawingView(context: Context) : View(context) {
             Mode.INK -> finishStroke()
             Mode.LINE -> finishLine()
             Mode.ERASE -> finishErase()
+            Mode.SELECT_LASSO, Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> finishSelect()
             else -> {}
         }
         mode = Mode.NONE
@@ -592,6 +824,7 @@ class DrawingView(context: Context) : View(context) {
         livePoints.clear()
         snappedShape = null
         liveLine = null
+        reportSelectionRect()
         invalidate()
     }
 
@@ -607,6 +840,8 @@ class DrawingView(context: Context) : View(context) {
         lassoPoints.clear()
         snappedShape = null
         liveLine = null
+        selTransform = Affine.IDENTITY
+        reportSelectionRect()
         invalidate()
     }
 
@@ -858,6 +1093,7 @@ class DrawingView(context: Context) : View(context) {
             pinchCandidate = false
             mode = Mode.TRANSFORM
             cursorX = Float.NaN
+            onSelectionRect?.invoke(null)
             pinchPrevCx = cx; pinchPrevCy = cy; pinchPrevSpan = sp
             invalidate()
         }
@@ -875,6 +1111,7 @@ class DrawingView(context: Context) : View(context) {
         mode = Mode.NONE
         pinchCandidate = false
         rebuildCaches() // nitidez para el nuevo zoom
+        reportSelectionRect()
         invalidate()
     }
 
@@ -885,5 +1122,13 @@ class DrawingView(context: Context) : View(context) {
         const val HOLD_MS = 500L
         /** "Quieto" = no salir de este radio (dp) mientras se cuenta el tiempo. */
         const val HOLD_RADIUS_DP = 4f
+        /** Selección: margen del recuadro, tamaño de los tiradores y distancia del tirador de giro. */
+        const val SEL_PAD_DP = 6f
+        const val HANDLE_DP = 9f
+        const val HANDLE_TOUCH_DP = 24f
+        const val ROTATE_OFFSET_DP = 30f
+        const val ROTATE_SNAP_DEG = 4f
+        /** Tamaño mínimo (pt) al achicar una selección. */
+        const val MIN_SELECTION_PT = 6f
     }
 }

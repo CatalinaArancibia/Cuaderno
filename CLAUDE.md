@@ -149,9 +149,10 @@ Referencia funcional solamente: NO uses ni descompiles código de otras apps. To
 
 ## Estado
 - Motor de dibujo: propio sobre Canvas con caché en Bitmap (androidx.ink 1.1 sigue en alpha y sus pinceles personalizados son experimentales). Coordenadas de página en puntos (A4 = 595 × 842).
-- Fases terminadas: 1 (Gradle + lienzo con bolígrafo + diagnóstico + rechazo de palma), 2 (4 herramientas, colores, favoritos, grosor, suavizado, deshacer/rehacer con botones y toques de 2/3 dedos), 3 (borrador circular y con lazo, botón lateral, zoom y desplazamiento con dos dedos), 4 (Room, biblioteca con categorías, cuadernos, portadas, varias páginas, guardado automático), 5 (tipos y colores de hoja por cuaderno y por página, línea divisoria con estilos, figuras perfectas)
+- Fases terminadas: 1 (Gradle + lienzo con bolígrafo + diagnóstico + rechazo de palma), 2 (4 herramientas, colores, favoritos, grosor, suavizado, deshacer/rehacer con botones y toques de 2/3 dedos), 3 (borrador circular y con lazo, botón lateral, zoom y desplazamiento con dos dedos), 4 (Room, biblioteca con categorías, cuadernos, portadas, varias páginas, guardado automático), 5 (tipos y colores de hoja por cuaderno y por página, línea divisoria con estilos, figuras perfectas), 6 (lazo de selección: mover, tamaño, rotar, color, copiar, cortar, pegar, duplicar, eliminar)
 - Base de datos: Room v1 (esquema en app/schemas). Todo cambio de tablas requiere subir la versión y escribir una Migration; nunca migración destructiva.
 - Pendiente de confirmar: qué reporta el botón lateral del T-Pen 2 en el diagnóstico. Hoy el borrador temporal se activa con TOOL_TYPE_ERASER, BUTTON_STYLUS_PRIMARY/SECONDARY o BUTTON_SECONDARY.
 - Modelo de elementos: PageElement (Stroke, ShapeElement). Las líneas divisorias son ShapeElement LINE con estilo; ShapeElement ya trae fillColor para la Fase 14.
-- Siguiente: Fase 6 (lazo de selección: mover, tamaño, rotar, color, copiar, pegar), cuando Catalina diga "siguiente fase".
-- Pendientes: fases 6 a 19.
+- Selección: mover/tamaño/rotar se hacen directo sobre el recuadro (tiradores); el menú flotante tiene Color, Copiar, Cortar, Duplicar, Pegar y Eliminar. "Convertir a texto" se agrega en la Fase 7. El portapapeles interno (ElementClipboard) vive mientras la app está abierta.
+- Siguiente: Fase 7 (ML Kit: convertir a texto, alternativas, "Embellecer al escribir" y fuentes), cuando Catalina diga "siguiente fase".
+- Pendientes: fases 7 a 19.

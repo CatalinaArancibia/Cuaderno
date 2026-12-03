@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import android.graphics.RectF
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -76,6 +77,9 @@ fun EditorScreen(
     val page by vm.page.collectAsState()
     val tools by vm.tools.collectAsState()
     val nb by vm.notebook.collectAsState()
+    val selectedIds by vm.selection.collectAsState()
+    val clipboard by vm.clipboard.collectAsState()
+    var selectionRect by remember { mutableStateOf<RectF?>(null) }
     var showPanel by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var confirmDeletePage by remember { mutableStateOf(false) }
@@ -90,6 +94,9 @@ fun EditorScreen(
                     onElementsErased = vm::eraseElements
                     onUndoGesture = vm::undo
                     onRedoGesture = vm::redo
+                    onSelectionChanged = vm::setSelection
+                    onSelectionTransformed = vm::replaceElements
+                    onSelectionRect = { selectionRect = it }
                 }.also { drawingView = it }
             },
             update = { view ->
@@ -105,9 +112,25 @@ fun EditorScreen(
                 view.inputEnabled = page.loaded
                 view.setPaper(nb.paper)
                 view.setElements(page.elements)
+                view.setSelection(selectedIds)
             },
             modifier = Modifier.fillMaxSize(),
         )
+
+        val rect = selectionRect
+        if (selectedIds.isNotEmpty() && rect != null && !showPanel) {
+            SelectionMenu(
+                rect = rect,
+                favorites = tools.favorites,
+                canPaste = clipboard.isNotEmpty(),
+                onColor = vm::recolorSelection,
+                onCopy = vm::copySelection,
+                onCut = vm::cutSelection,
+                onPaste = vm::paste,
+                onDuplicate = vm::duplicateSelection,
+                onDelete = vm::deleteSelection,
+            )
+        }
 
         // Capa transparente que cierra el panel al tocar fuera de él.
         if (showPanel) {
@@ -140,17 +163,20 @@ fun EditorScreen(
                 onLineClick = {
                     if (tools.selection == ToolSelection.LINE) showPanel = !showPanel else vm.selectLine()
                 },
+                onLassoClick = { showPanel = false; vm.selectLasso() },
                 onEraserClick = {
                     if (tools.eraserSelected) showPanel = !showPanel else vm.selectEraser()
                 },
                 onStyleClick = { showPanel = !showPanel },
-                onFavoriteClick = { vm.setColor(it) },
+                onFavoriteClick = { if (selectedIds.isNotEmpty()) vm.recolorSelection(it) else vm.setColor(it) },
                 onFavoriteLongClick = { vm.pinFavorite(it) },
                 pageCount = nb.pageCount,
                 onAddPage = vm::addPageAfterCurrent,
                 onDuplicatePage = vm::duplicateCurrentPage,
                 onDeletePage = { confirmDeletePage = true },
                 onClearPage = { vm.clearPage() },
+                canPaste = clipboard.isNotEmpty(),
+                onPaste = vm::paste,
                 onPaper = { showPaper = true },
                 onFitPage = { drawingView?.resetZoom() },
                 onOpenSettings = { showSettings = true },
@@ -172,6 +198,11 @@ fun EditorScreen(
                     onModeChange = vm::setEraserMode,
                     onSizeChange = vm::setEraserSize,
                 )
+            } else if (tools.selection == ToolSelection.SELECT) {
+                if (selectedIds.isEmpty() && clipboard.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    PasteChip(onPaste = vm::paste)
+                }
             } else if (showPanel) {
                 Spacer(Modifier.height(8.dp))
                 ToolOptionsPanel(
@@ -282,6 +313,7 @@ private fun Toolbar(
     onRedo: () -> Unit,
     onToolClick: (InkTool) -> Unit,
     onLineClick: () -> Unit,
+    onLassoClick: () -> Unit,
     onEraserClick: () -> Unit,
     onStyleClick: () -> Unit,
     onFavoriteClick: (Int) -> Unit,
@@ -291,6 +323,8 @@ private fun Toolbar(
     onDuplicatePage: () -> Unit,
     onDeletePage: () -> Unit,
     onClearPage: () -> Unit,
+    canPaste: Boolean,
+    onPaste: () -> Unit,
     onPaper: () -> Unit,
     onFitPage: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -342,6 +376,18 @@ private fun Toolbar(
                     ),
             ) {
                 Icon(ToolIcons.Line, contentDescription = "Línea divisoria", tint = Color(tools.line.color))
+            }
+            IconButton(
+                onClick = onLassoClick,
+                modifier = Modifier
+                    .padding(horizontal = 1.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (tools.selection == ToolSelection.SELECT) MaterialTheme.colorScheme.secondaryContainer
+                        else Color.Transparent,
+                    ),
+            ) {
+                Icon(ToolIcons.Lasso, contentDescription = "Lazo de selección")
             }
             IconButton(
                 onClick = onEraserClick,
@@ -400,6 +446,11 @@ private fun Toolbar(
                         onClick = { menuOpen = false; onDeletePage() },
                     )
                     DropdownMenuItem(text = { Text("Borrar contenido de la página") }, onClick = { menuOpen = false; onClearPage() })
+                    DropdownMenuItem(
+                        text = { Text("Pegar") },
+                        enabled = canPaste,
+                        onClick = { menuOpen = false; onPaste() },
+                    )
                     DropdownMenuItem(text = { Text("Tipo de hoja…") }, onClick = { menuOpen = false; onPaper() })
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text("Ajustar página a la pantalla") }, onClick = { menuOpen = false; onFitPage() })
