@@ -3,7 +3,9 @@ package cl.catalina.cuaderno.ui.canvas
 import android.content.Context
 import cl.catalina.cuaderno.ink.EraserMode
 import cl.catalina.cuaderno.ink.ToolDefaults
+import cl.catalina.cuaderno.ink.ToolSelection
 import cl.catalina.cuaderno.ink.model.InkTool
+import cl.catalina.cuaderno.ink.model.LineStyle
 import cl.catalina.cuaderno.ink.model.StrokeStyle
 
 /** Color y grosor recordados de una herramienta. */
@@ -11,6 +13,9 @@ data class ToolStyle(val color: Int, val width: Float)
 
 /** Toda la configuración de herramientas y ajustes de escritura. */
 data class ToolState(
+    /** Qué está elegido en la barra. */
+    val selection: ToolSelection,
+    /** Última herramienta de tinta (se recuerda aunque esté elegido el borrador o la línea). */
     val currentTool: InkTool,
     val styles: Map<InkTool, ToolStyle>,
     /** 5 colores favoritos fijos. */
@@ -18,17 +23,25 @@ data class ToolState(
     val nibAngleDeg: Float,
     val smoothing: Int,
     val allowFingerDrawing: Boolean,
-    /** ¿Está elegido el borrador? [currentTool] recuerda la última herramienta de tinta. */
-    val eraserSelected: Boolean,
     val eraserMode: EraserMode,
     /** Diámetro del círculo del borrador, en dp de pantalla. */
     val eraserSizeDp: Float,
+    /** Línea divisoria. */
+    val line: ToolStyle,
+    val lineStyle: LineStyle,
+    /** Figuras perfectas al mantener el lápiz quieto. */
+    val shapesEnabled: Boolean,
 ) {
+    val eraserSelected: Boolean get() = selection == ToolSelection.ERASER
+
     fun styleOf(tool: InkTool): ToolStyle = styles.getValue(tool)
 
-    /** Estilo con el que se dibuja ahora mismo. */
+    /** Estilo con el que se dibuja con la herramienta de tinta. */
     val currentStrokeStyle: StrokeStyle
         get() = styleOf(currentTool).let { StrokeStyle(currentTool, it.color, it.width, nibAngleDeg) }
+
+    /** Color y grosor de lo que está elegido (para la muestra de la barra y los favoritos). */
+    val activeStyle: ToolStyle get() = if (selection == ToolSelection.LINE) line else styleOf(currentTool)
 
     fun withStyle(tool: InkTool, style: ToolStyle) = copy(styles = styles + (tool to style))
 }
@@ -36,11 +49,13 @@ data class ToolState(
 /**
  * Guarda la configuración de herramientas en SharedPreferences (almacenamiento clave-valor que
  * viene con Android), para que cada herramienta recuerde su color y grosor al cerrar la app.
- * Los cuadernos irán en Room (Fase 4); esto es solo configuración.
  */
 class ToolPreferences(context: Context) {
 
     private val prefs = context.getSharedPreferences("herramientas", Context.MODE_PRIVATE)
+
+    private inline fun <reified E : Enum<E>> enumPref(key: String, default: E): E =
+        prefs.getString(key, null)?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: default
 
     fun load(): ToolState {
         val styles = InkTool.entries.associateWith { tool ->
@@ -55,26 +70,31 @@ class ToolPreferences(context: Context) {
             ?.mapNotNull { it.toLongOrNull()?.toInt() }
             ?.takeIf { it.size == ToolDefaults.FAVORITE_SLOTS }
             ?: ToolDefaults.defaultFavorites
+        // Compatibilidad con la Fase 3, que guardaba solo "eraserSelected".
+        val legacyEraser = prefs.getBoolean("eraserSelected", false)
         return ToolState(
-            currentTool = prefs.getString("currentTool", null)
-                ?.let { name -> InkTool.entries.firstOrNull { it.name == name } }
-                ?: InkTool.BALLPOINT,
+            selection = enumPref("selection", if (legacyEraser) ToolSelection.ERASER else ToolSelection.INK),
+            currentTool = enumPref("currentTool", InkTool.BALLPOINT),
             styles = styles,
             favorites = favorites,
             nibAngleDeg = prefs.getFloat("nibAngle", ToolDefaults.DEFAULT_NIB_ANGLE),
             smoothing = prefs.getInt("smoothing", 0),
             allowFingerDrawing = prefs.getBoolean("allowFinger", false),
-            eraserSelected = prefs.getBoolean("eraserSelected", false),
-            eraserMode = prefs.getString("eraserMode", null)
-                ?.let { name -> EraserMode.entries.firstOrNull { it.name == name } }
-                ?: EraserMode.CIRCLE,
+            eraserMode = enumPref("eraserMode", EraserMode.CIRCLE),
             eraserSizeDp = prefs.getFloat("eraserSize", ToolDefaults.DEFAULT_ERASER_SIZE)
                 .coerceIn(ToolDefaults.eraserSizeRange),
+            line = ToolStyle(
+                color = prefs.getInt("line.color", ToolDefaults.linePalette[0]),
+                width = prefs.getFloat("line.width", ToolDefaults.DEFAULT_LINE_WIDTH).coerceIn(ToolDefaults.lineWidthRange),
+            ),
+            lineStyle = enumPref("line.style", LineStyle.SOLID),
+            shapesEnabled = prefs.getBoolean("shapesEnabled", true),
         )
     }
 
     fun save(state: ToolState) {
         prefs.edit().apply {
+            putString("selection", state.selection.name)
             putString("currentTool", state.currentTool.name)
             for ((tool, style) in state.styles) {
                 putInt("${tool.name}.color", style.color)
@@ -85,9 +105,13 @@ class ToolPreferences(context: Context) {
             putFloat("nibAngle", state.nibAngleDeg)
             putInt("smoothing", state.smoothing)
             putBoolean("allowFinger", state.allowFingerDrawing)
-            putBoolean("eraserSelected", state.eraserSelected)
+            remove("eraserSelected")
             putString("eraserMode", state.eraserMode.name)
             putFloat("eraserSize", state.eraserSizeDp)
+            putInt("line.color", state.line.color)
+            putFloat("line.width", state.line.width)
+            putString("line.style", state.lineStyle.name)
+            putBoolean("shapesEnabled", state.shapesEnabled)
         }.apply() // apply() escribe en segundo plano, sin bloquear la UI
     }
 }

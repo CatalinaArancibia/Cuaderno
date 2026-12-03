@@ -55,6 +55,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cl.catalina.cuaderno.ink.DrawingView
 import cl.catalina.cuaderno.ink.ToolDefaults
+import cl.catalina.cuaderno.ink.ToolSelection
 import cl.catalina.cuaderno.ink.model.InkTool
 
 /** Pantalla del editor: la página, la barra de herramientas flotante y la barra de páginas. */
@@ -78,26 +79,32 @@ fun EditorScreen(
     var showPanel by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var confirmDeletePage by remember { mutableStateOf(false) }
+    var showPaper by remember { mutableStateOf(false) }
     var drawingView by remember { mutableStateOf<DrawingView?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
                 DrawingView(ctx).apply {
-                    onStrokeFinished = vm::addStroke
-                    onStrokesErased = vm::eraseStrokes
+                    onElementAdded = vm::addElement
+                    onElementsErased = vm::eraseElements
                     onUndoGesture = vm::undo
                     onRedoGesture = vm::redo
                 }.also { drawingView = it }
             },
             update = { view ->
+                view.selection = tools.selection
                 view.currentStyle = tools.currentStrokeStyle
                 view.smoothing = tools.smoothing
-                view.eraserSelected = tools.eraserSelected
                 view.eraserMode = tools.eraserMode
                 view.eraserSizeDp = tools.eraserSizeDp
+                view.lineColor = tools.line.color
+                view.lineWidth = tools.line.width
+                view.lineStyle = tools.lineStyle
+                view.shapesEnabled = tools.shapesEnabled
                 view.inputEnabled = page.loaded
-                view.setStrokes(page.strokes)
+                view.setPaper(nb.paper)
+                view.setElements(page.elements)
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -127,8 +134,11 @@ fun EditorScreen(
                 onRedo = vm::redo,
                 onToolClick = { tool ->
                     // Tocar la herramienta ya elegida abre/cierra su panel, como en GoodNotes.
-                    if (!tools.eraserSelected && tool == tools.currentTool) showPanel = !showPanel
+                    if (tools.selection == ToolSelection.INK && tool == tools.currentTool) showPanel = !showPanel
                     else vm.selectTool(tool)
+                },
+                onLineClick = {
+                    if (tools.selection == ToolSelection.LINE) showPanel = !showPanel else vm.selectLine()
                 },
                 onEraserClick = {
                     if (tools.eraserSelected) showPanel = !showPanel else vm.selectEraser()
@@ -141,11 +151,21 @@ fun EditorScreen(
                 onDuplicatePage = vm::duplicateCurrentPage,
                 onDeletePage = { confirmDeletePage = true },
                 onClearPage = { vm.clearPage() },
+                onPaper = { showPaper = true },
                 onFitPage = { drawingView?.resetZoom() },
                 onOpenSettings = { showSettings = true },
                 onOpenDiagnostics = onOpenDiagnostics,
             )
-            if (showPanel && tools.eraserSelected) {
+            if (showPanel && tools.selection == ToolSelection.LINE) {
+                Spacer(Modifier.height(8.dp))
+                LineOptionsPanel(
+                    tools = tools,
+                    onWidthChange = vm::setWidth,
+                    onColorChange = vm::setColor,
+                    onPinFavorite = vm::pinFavorite,
+                    onStyleChange = vm::setLineStyle,
+                )
+            } else if (showPanel && tools.eraserSelected) {
                 Spacer(Modifier.height(8.dp))
                 EraserOptionsPanel(
                     tools = tools,
@@ -183,7 +203,16 @@ fun EditorScreen(
             tools = tools,
             onSmoothingChange = vm::setSmoothing,
             onAllowFingerChange = vm::setAllowFingerDrawing,
+            onShapesChange = vm::setShapesEnabled,
             onDismiss = { showSettings = false },
+        )
+    }
+    if (showPaper) {
+        PaperDialog(
+            current = nb.paper,
+            onApplyToPage = { vm.setPagePaper(it); showPaper = false },
+            onApplyToNotebook = { vm.setNotebookPaper(it); showPaper = false },
+            onDismiss = { showPaper = false },
         )
     }
     if (confirmDeletePage) {
@@ -252,6 +281,7 @@ private fun Toolbar(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onToolClick: (InkTool) -> Unit,
+    onLineClick: () -> Unit,
     onEraserClick: () -> Unit,
     onStyleClick: () -> Unit,
     onFavoriteClick: (Int) -> Unit,
@@ -261,6 +291,7 @@ private fun Toolbar(
     onDuplicatePage: () -> Unit,
     onDeletePage: () -> Unit,
     onClearPage: () -> Unit,
+    onPaper: () -> Unit,
     onFitPage: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -285,7 +316,7 @@ private fun Toolbar(
             ToolbarDivider()
 
             for (tool in InkTool.entries) {
-                val selected = !tools.eraserSelected && tool == tools.currentTool
+                val selected = tools.selection == ToolSelection.INK && tool == tools.currentTool
                 IconButton(
                     onClick = { onToolClick(tool) },
                     modifier = Modifier
@@ -301,6 +332,18 @@ private fun Toolbar(
                 }
             }
             IconButton(
+                onClick = onLineClick,
+                modifier = Modifier
+                    .padding(horizontal = 1.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (tools.selection == ToolSelection.LINE) MaterialTheme.colorScheme.secondaryContainer
+                        else Color.Transparent,
+                    ),
+            ) {
+                Icon(ToolIcons.Line, contentDescription = "Línea divisoria", tint = Color(tools.line.color))
+            }
+            IconButton(
                 onClick = onEraserClick,
                 modifier = Modifier
                     .padding(horizontal = 1.dp)
@@ -314,7 +357,7 @@ private fun Toolbar(
             ToolbarDivider()
 
             // Color y grosor actuales: abre el panel.
-            val current = tools.styleOf(tools.currentTool)
+            val current = tools.activeStyle
             Box(
                 Modifier
                     .size(40.dp)
@@ -322,7 +365,8 @@ private fun Toolbar(
                     .pointerInput(Unit) { detectTapGestures { onStyleClick() } },
                 contentAlignment = Alignment.Center,
             ) {
-                val range = ToolDefaults.widthRange(tools.currentTool)
+                val range = if (tools.selection == ToolSelection.LINE) ToolDefaults.lineWidthRange
+                else ToolDefaults.widthRange(tools.currentTool)
                 val frac = (current.width - range.start) / (range.endInclusive - range.start)
                 Box(
                     Modifier
@@ -356,6 +400,7 @@ private fun Toolbar(
                         onClick = { menuOpen = false; onDeletePage() },
                     )
                     DropdownMenuItem(text = { Text("Borrar contenido de la página") }, onClick = { menuOpen = false; onClearPage() })
+                    DropdownMenuItem(text = { Text("Tipo de hoja…") }, onClick = { menuOpen = false; onPaper() })
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text("Ajustar página a la pantalla") }, onClick = { menuOpen = false; onFitPage() })
                     DropdownMenuItem(text = { Text("Ajustes") }, onClick = { menuOpen = false; onOpenSettings() })

@@ -24,6 +24,7 @@ fun SettingsDialog(
     tools: ToolState,
     onSmoothingChange: (Int) -> Unit,
     onAllowFingerChange: (Boolean) -> Unit,
+    onShapesChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -58,6 +59,19 @@ fun SettingsDialog(
                     }
                     Spacer(Modifier.width(12.dp))
                     Switch(checked = tools.allowFingerDrawing, onCheckedChange = onAllowFingerChange)
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Figuras perfectas", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "Dibuja un círculo, rectángulo, triángulo, línea o flecha y mantén el lápiz quieto medio segundo al final.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = tools.shapesEnabled, onCheckedChange = onShapesChange)
                 }
             }
         },

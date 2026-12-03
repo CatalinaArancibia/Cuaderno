@@ -44,10 +44,12 @@ class Stroke(
     val style: StrokeStyle,
     val points: List<StrokePoint>,
     /** Id único y creciente (ver [Ids]); también define el orden de dibujo en la página. */
-    val id: Long = Ids.next(),
-) {
-    /** Rectángulo que contiene el trazo (útil luego para borrar y seleccionar rápido). */
-    val bounds: RectF by lazy {
+    override val id: Long = Ids.next(),
+) : PageElement {
+    override val underInk: Boolean get() = style.tool == InkTool.HIGHLIGHTER
+
+    /** Rectángulo que contiene el trazo (útil para borrar y seleccionar rápido). */
+    override val bounds: RectF by lazy {
         val r = RectF(points.first().x, points.first().y, points.first().x, points.first().y)
         for (p in points) r.union(p.x, p.y)
         r.inset(-style.width, -style.width)

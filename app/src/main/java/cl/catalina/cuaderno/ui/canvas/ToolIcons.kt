@@ -55,6 +55,13 @@ object ToolIcons {
         "M10,16.4h4v3l-4,2.2z",
     )
 
+    val Line = icon(
+        "Line", 45f,
+        "M11.1,4h1.8v16h-1.8z",
+        "M12,1.5a2.2,2.2 0 1,0 0.01,0z",
+        "M12,18.1a2.2,2.2 0 1,0 0.01,0z",
+    )
+
     val Eraser = icon(
         "Eraser", 45f,
         "M8,2.5h8v11h-8z",

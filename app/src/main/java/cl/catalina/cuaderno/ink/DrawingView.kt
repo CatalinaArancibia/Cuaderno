@@ -13,14 +13,20 @@ import android.graphics.PorterDuff
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import cl.catalina.cuaderno.editor.Geometry
+import cl.catalina.cuaderno.editor.ShapeRecognizer
 import cl.catalina.cuaderno.input.MultiFingerTapDetector
 import cl.catalina.cuaderno.input.PalmRejection
 import cl.catalina.cuaderno.input.StylusInput
 import cl.catalina.cuaderno.ink.model.InkTool
+import cl.catalina.cuaderno.ink.model.LineStyle
+import cl.catalina.cuaderno.ink.model.PageElement
+import cl.catalina.cuaderno.ink.model.ShapeElement
+import cl.catalina.cuaderno.ink.model.ShapeKind
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.StrokePoint
 import cl.catalina.cuaderno.ink.model.StrokeStyle
@@ -33,16 +39,16 @@ import kotlin.math.hypot
  * Lienzo de dibujo (una View clásica de Android, que Compose muestra con AndroidView).
  *
  * Capas, de abajo hacia arriba:
- *  1. [baseCache]: mesa + hoja + trazos de destacador.
- *  2. el trazo de destacador en curso.
- *  3. [inkCache]: el resto de la tinta (transparente donde no hay trazos).
- *  4. el trazo de tinta en curso, el cursor del borrador y el lazo.
+ *  1. [baseCache]: mesa + hoja (con su patrón) + elementos "bajo la tinta" (destacador).
+ *  2. el elemento de destacador en curso.
+ *  3. [inkCache]: el resto de los elementos (transparente donde no hay nada).
+ *  4. el elemento en curso, el cursor del borrador y el lazo.
  * Así el destacador siempre queda DEBAJO de la tinta, sin importar el orden en que se dibujó.
  *
  * Rendimiento:
- *  - Los trazos terminados se dibujan una vez en las cachés (del tamaño de la pantalla).
+ *  - Los elementos terminados se dibujan una vez en las cachés (del tamaño de la pantalla).
  *  - Al borrar solo se repinta el rectángulo afectado ([renderRegion]).
- *  - Durante el pellizco NO se redibujan trazos: se estiran las cachés actuales y, para las zonas
+ *  - Durante el pellizco NO se redibuja nada: se estiran las cachés actuales y, para las zonas
  *    que van apareciendo, una miniatura de la página completa ([overview]). Al soltar los dedos
  *    se regeneran las cachés con nitidez para el nuevo zoom.
  */
@@ -51,20 +57,24 @@ class DrawingView(context: Context) : View(context) {
 
     // ------------------------------------------------------------------ API para Compose / ViewModel
 
-    var onStrokeFinished: ((Stroke) -> Unit)? = null
-    /** Trazos borrados en un gesto (se registra como un solo paso de deshacer). */
-    var onStrokesErased: ((Set<Stroke>) -> Unit)? = null
+    /** Un elemento nuevo terminado (trazo, figura perfecta o línea divisoria). */
+    var onElementAdded: ((PageElement) -> Unit)? = null
+    /** Elementos borrados en un gesto (se registra como un solo paso de deshacer). */
+    var onElementsErased: ((Set<PageElement>) -> Unit)? = null
     var onUndoGesture: (() -> Unit)? = null
     var onRedoGesture: (() -> Unit)? = null
 
+    var selection: ToolSelection = ToolSelection.INK
     var currentStyle: StrokeStyle = StrokeStyle(InkTool.BALLPOINT, Color.BLACK, 1.4f)
     var smoothing: Int = 0
-
-    /** ¿Está elegido el borrador en la barra? (El botón lateral lo activa temporalmente igual.) */
-    var eraserSelected: Boolean = false
     var eraserMode: EraserMode = EraserMode.CIRCLE
     /** Diámetro del círculo del borrador en dp de pantalla. */
     var eraserSizeDp: Float = ToolDefaults.DEFAULT_ERASER_SIZE
+    var lineColor: Int = Color.BLACK
+    var lineWidth: Float = ToolDefaults.DEFAULT_LINE_WIDTH
+    var lineStyle: LineStyle = LineStyle.SOLID
+    /** Figuras perfectas al mantener el lápiz quieto al final del trazo. */
+    var shapesEnabled: Boolean = true
 
     /** false mientras la página se carga: se ignoran los toques para no perder trazos. */
     var inputEnabled: Boolean = true
@@ -75,12 +85,21 @@ class DrawingView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setStrokes(list: List<Stroke>) {
-        if (sameStrokes(list, strokes)) {
-            strokes = list
+    fun setElements(list: List<PageElement>) {
+        if (sameElements(list, elements)) {
+            elements = list
             return
         }
-        strokes = list
+        elements = list
+        rebuildCaches()
+        renderOverview(null)
+        invalidate()
+    }
+
+    fun setPaper(spec: PaperSpec) {
+        if (spec == paper) return
+        paper = spec
+        pagePaint.color = spec.color.argb
         rebuildCaches()
         renderOverview(null)
         invalidate()
@@ -90,7 +109,8 @@ class DrawingView(context: Context) : View(context) {
 
     private val density = resources.displayMetrics.density
     private val viewport = Viewport(density)
-    private var strokes: List<Stroke> = emptyList()
+    private var elements: List<PageElement> = emptyList()
+    private var paper = PaperSpec()
 
     private val pageRect = RectF(0f, 0f, PageGeometry.WIDTH, PageGeometry.HEIGHT)
     private val mapBuf = FloatArray(2)
@@ -108,6 +128,7 @@ class DrawingView(context: Context) : View(context) {
     private val overviewMatrix = Matrix()
 
     private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val deskColor = 0xFFE6E2DA.toInt()
     private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -130,7 +151,7 @@ class DrawingView(context: Context) : View(context) {
     private val lassoPath = Path()
 
     // Gesto en curso
-    private enum class Mode { NONE, INK, ERASE, TRANSFORM }
+    private enum class Mode { NONE, INK, LINE, ERASE, TRANSFORM }
     private var mode = Mode.NONE
     private var activePointerId = NO_POINTER
     private var activeIsStylus = false
@@ -148,11 +169,22 @@ class DrawingView(context: Context) : View(context) {
     private var rawLastPressure = 0f
     private var rawLastTime = 0L
 
+    // Figuras perfectas: si el lápiz queda quieto HOLD_MS, se reconoce la figura.
+    private var snappedShape: ShapeElement? = null
+    private var holdAnchorX = 0f // en pantalla
+    private var holdAnchorY = 0f
+    private val holdRunnable = Runnable { onHold() }
+
+    // Línea divisoria en curso
+    private var liveLine: ShapeElement? = null
+    private var lineStartX = 0f // en página
+    private var lineStartY = 0f
+
     // Borrador
     private var activeEraserMode = EraserMode.CIRCLE
     private var eraseLastX = 0f // en coordenadas de página
     private var eraseLastY = 0f
-    private val erasedInGesture: MutableSet<Stroke> = Collections.newSetFromMap(IdentityHashMap())
+    private val erasedInGesture: MutableSet<PageElement> = Collections.newSetFromMap(IdentityHashMap())
     private val lassoPoints = ArrayList<Float>(512) // x,y alternados, en página
     /** Posición del cursor circular en pantalla (tocando o en hover); NaN = oculto. */
     private var cursorX = Float.NaN
@@ -201,10 +233,11 @@ class DrawingView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         StylusInput.removeListener(hoverListener)
+        removeCallbacks(holdRunnable)
         super.onDetachedFromWindow()
     }
 
-    private fun sameStrokes(a: List<Stroke>, b: List<Stroke>): Boolean {
+    private fun sameElements(a: List<PageElement>, b: List<PageElement>): Boolean {
         if (a === b) return true
         if (a.size != b.size) return false
         for (i in a.indices) if (a[i] !== b[i]) return false
@@ -260,13 +293,16 @@ class DrawingView(context: Context) : View(context) {
         }
         if (layer == Layer.BASE) c.drawColor(deskColor) else c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         c.concat(cacheMatrix)
-        if (layer == Layer.BASE) c.drawRect(pageRect, pagePaint)
+        if (layer == Layer.BASE) {
+            c.drawRect(pageRect, pagePaint)
+            PaperRenderer.drawPattern(c, paper, paperPaint)
+        }
         c.clipRect(pageRect)
-        val wantHighlighter = layer == Layer.BASE
-        for (s in strokes) {
-            if ((s.style.tool == InkTool.HIGHLIGHTER) != wantHighlighter) continue
-            if (region != null && !RectF.intersects(s.bounds, region)) continue
-            StrokeRenderer.draw(c, s, inkPaint)
+        val wantUnder = layer == Layer.BASE
+        for (e in elements) {
+            if (e.underInk != wantUnder) continue
+            if (region != null && !RectF.intersects(e.bounds, region)) continue
+            ElementRenderer.draw(c, e, inkPaint)
         }
     }
 
@@ -275,27 +311,28 @@ class DrawingView(context: Context) : View(context) {
         val c = Canvas(bmp)
         c.concat(overviewMatrix)
         if (region != null) c.clipRect(region)
-        c.drawColor(Color.WHITE)
+        c.drawColor(paper.color.argb)
+        PaperRenderer.drawPattern(c, paper, paperPaint)
         for (pass in 0..1) {
-            for (s in strokes) {
-                if ((s.style.tool == InkTool.HIGHLIGHTER) != (pass == 0)) continue
-                if (region != null && !RectF.intersects(s.bounds, region)) continue
-                StrokeRenderer.draw(c, s, inkPaint)
+            for (e in elements) {
+                if (e.underInk != (pass == 0)) continue
+                if (region != null && !RectF.intersects(e.bounds, region)) continue
+                ElementRenderer.draw(c, e, inkPaint)
             }
         }
     }
 
-    /** Agrega un trazo nuevo a las cachés sin repintar todo. */
-    private fun drawIntoCaches(stroke: Stroke) {
-        val target = (if (stroke.style.tool == InkTool.HIGHLIGHTER) baseCache else inkCache) ?: return
+    /** Agrega un elemento nuevo a las cachés sin repintar todo. */
+    private fun drawIntoCaches(e: PageElement) {
+        val target = (if (e.underInk) baseCache else inkCache) ?: return
         Canvas(target).apply {
             concat(cacheMatrix)
             clipRect(pageRect)
-            StrokeRenderer.draw(this, stroke, inkPaint)
+            ElementRenderer.draw(this, e, inkPaint)
         }
         // En la miniatura todo va en una capa: un destacador nuevo debe quedar bajo la tinta.
-        if (stroke.style.tool == InkTool.HIGHLIGHTER) renderOverview(stroke.bounds)
-        else overview?.let { Canvas(it).apply { concat(overviewMatrix); StrokeRenderer.draw(this, stroke, inkPaint) } }
+        if (e.underInk) renderOverview(e.bounds)
+        else overview?.let { Canvas(it).apply { concat(overviewMatrix); ElementRenderer.draw(this, e, inkPaint) } }
     }
 
     // ------------------------------------------------------------------ dibujo en pantalla
@@ -306,10 +343,10 @@ class DrawingView(context: Context) : View(context) {
             return
         }
         baseCache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
-        val liveIsHighlighter = activeStyle.tool == InkTool.HIGHLIGHTER
-        if (mode == Mode.INK && liveIsHighlighter) drawLive(canvas)
+        val liveUnder = liveIsUnderInk()
+        if (liveUnder) drawLive(canvas)
         inkCache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
-        if (mode == Mode.INK && !liveIsHighlighter) drawLive(canvas)
+        if (!liveUnder) drawLive(canvas)
 
         if (mode == Mode.ERASE && activeEraserMode == EraserMode.LASSO) drawLasso(canvas)
         if (!cursorX.isNaN()) {
@@ -318,6 +355,8 @@ class DrawingView(context: Context) : View(context) {
             canvas.drawCircle(cursorX, cursorY, r, cursorPaint)
         }
     }
+
+    private fun liveIsUnderInk() = mode == Mode.INK && activeStyle.tool == InkTool.HIGHLIGHTER
 
     /** Durante el pellizco: miniatura de fondo + cachés estiradas con la nueva matriz. */
     private fun drawDuringTransform(canvas: Canvas) {
@@ -343,11 +382,17 @@ class DrawingView(context: Context) : View(context) {
     }
 
     private fun drawLive(canvas: Canvas) {
-        if (livePoints.isEmpty()) return
+        val element: PageElement? = when (mode) {
+            Mode.INK -> snappedShape
+            Mode.LINE -> liveLine
+            else -> return
+        }
+        if (element == null && (mode != Mode.INK || livePoints.isEmpty())) return
         canvas.save()
         canvas.concat(viewport.pageToView)
         canvas.clipRect(pageRect)
-        StrokeRenderer.drawPoints(canvas, livePoints, activeStyle, inkPaint)
+        if (element != null) ElementRenderer.draw(canvas, element, inkPaint)
+        else StrokeRenderer.drawPoints(canvas, livePoints, activeStyle, inkPaint)
         canvas.restore()
     }
 
@@ -375,12 +420,14 @@ class DrawingView(context: Context) : View(context) {
         val tool = ev.getToolType(idx)
         if (tool == MotionEvent.TOOL_TYPE_ERASER) return true
         if (tool == MotionEvent.TOOL_TYPE_STYLUS && sideButtonPressed(ev)) return true
-        return eraserSelected
+        return selection == ToolSelection.ERASER
     }
 
     private fun sideButtonPressed(ev: MotionEvent) =
         ev.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY or
             MotionEvent.BUTTON_SECONDARY) != 0
+
+    private fun isDrawingMode() = mode == Mode.INK || mode == Mode.LINE || mode == Mode.ERASE
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
@@ -402,20 +449,24 @@ class DrawingView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_MOVE -> when (mode) {
-                Mode.INK, Mode.ERASE -> {
+                Mode.INK, Mode.LINE, Mode.ERASE -> {
                     if (!activeIsStylus && blocked) {
                         cancelActive() // apareció el lápiz mientras "dibujaba" un dedo: era la palma
                     } else {
                         val idx = ev.findPointerIndex(activePointerId)
                         if (idx >= 0) {
-                            // Botón lateral presionado a mitad de un trazo: se termina y empieza a borrar.
-                            if (mode == Mode.INK && activeIsStylus && sideButtonPressed(ev)) {
-                                finishActive()
-                                beginPointer(ev, idx, isStylus = true)
-                            } else if (mode == Mode.INK) {
-                                addSamples(ev, idx)
-                            } else {
-                                eraseSamples(ev, idx)
+                            when {
+                                // Botón lateral a mitad de un trazo: se termina y empieza a borrar.
+                                mode == Mode.INK && activeIsStylus && sideButtonPressed(ev) -> {
+                                    finishActive()
+                                    beginPointer(ev, idx, isStylus = true)
+                                }
+                                mode == Mode.INK -> {
+                                    addSamples(ev, idx)
+                                    trackHold(ev.getX(idx), ev.getY(idx))
+                                }
+                                mode == Mode.LINE -> updateLine(ev.getX(idx), ev.getY(idx))
+                                else -> eraseSamples(ev, idx)
                             }
                             invalidate()
                         }
@@ -431,12 +482,16 @@ class DrawingView(context: Context) : View(context) {
                 val idx = ev.actionIndex
                 val id = ev.getPointerId(idx)
                 when {
-                    (mode == Mode.INK || mode == Mode.ERASE) && id == activePointerId -> {
+                    isDrawingMode() && id == activePointerId -> {
                         // Desde Android 13 el sistema marca con FLAG_CANCELED los toques que detecta como palma.
                         val canceled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             (ev.flags and MotionEvent.FLAG_CANCELED) != 0
-                        if (canceled && mode == Mode.INK) cancelActive() else {
-                            if (mode == Mode.INK) addSamples(ev, idx) else eraseSamples(ev, idx)
+                        if (canceled && mode != Mode.ERASE) cancelActive() else {
+                            when (mode) {
+                                Mode.INK -> if (snappedShape == null) addSamples(ev, idx)
+                                Mode.LINE -> updateLine(ev.getX(idx), ev.getY(idx))
+                                else -> eraseSamples(ev, idx)
+                            }
                             finishActive()
                         }
                     }
@@ -471,7 +526,7 @@ class DrawingView(context: Context) : View(context) {
         val fingers = fingerIndices(ev)
         if (fingers.size >= 2) {
             // Un segundo dedo convierte el gesto en pellizco: se descarta lo que hacía el primero.
-            if ((mode == Mode.INK || mode == Mode.ERASE) && !activeIsStylus) cancelActive()
+            if (isDrawingMode() && !activeIsStylus) cancelActive()
             if (mode == Mode.NONE && !blocked) {
                 pinchCandidate = true
                 pinchId1 = ev.getPointerId(fingers[0])
@@ -493,64 +548,70 @@ class DrawingView(context: Context) : View(context) {
         return out
     }
 
-    /** Empieza un trazo o un borrado, según la herramienta y el botón lateral. */
+    /** Empieza un trazo, una línea o un borrado, según la herramienta y el botón lateral. */
     private fun beginPointer(ev: MotionEvent, idx: Int, isStylus: Boolean) {
         activePointerId = ev.getPointerId(idx)
         activeIsStylus = isStylus
-        if (wantsEraser(ev, idx)) {
-            mode = Mode.ERASE
-            activeEraserMode = eraserMode
-            erasedInGesture.clear()
-            lassoPoints.clear()
-            toPage(ev.getX(idx), ev.getY(idx))
-            eraseLastX = mapBuf[0]
-            eraseLastY = mapBuf[1]
-            if (activeEraserMode == EraserMode.LASSO) {
-                lassoPoints += eraseLastX; lassoPoints += eraseLastY
-                cursorX = Float.NaN
-            } else {
-                cursorX = ev.getX(idx); cursorY = ev.getY(idx)
-                eraseAlong(eraseLastX, eraseLastY)
+        cursorX = Float.NaN
+        when {
+            wantsEraser(ev, idx) -> beginErase(ev, idx)
+            selection == ToolSelection.LINE -> {
+                mode = Mode.LINE
+                toPage(ev.getX(idx), ev.getY(idx))
+                lineStartX = mapBuf[0]
+                lineStartY = mapBuf[1]
+                liveLine = null
             }
-        } else {
-            mode = Mode.INK
-            cursorX = Float.NaN
-            activeStyle = currentStyle
-            strokeStartTime = ev.eventTime
-            livePoints.clear()
-            addPoint(ev.getX(idx), ev.getY(idx), pressureOf(ev, idx, isStylus), ev.eventTime,
-                ev.getAxisValue(MotionEvent.AXIS_TILT, idx), ev.getAxisValue(MotionEvent.AXIS_ORIENTATION, idx),
-                first = true)
+            else -> {
+                mode = Mode.INK
+                activeStyle = currentStyle
+                snappedShape = null
+                strokeStartTime = ev.eventTime
+                livePoints.clear()
+                addPoint(ev.getX(idx), ev.getY(idx), pressureOf(ev, idx, isStylus), ev.eventTime,
+                    ev.getAxisValue(MotionEvent.AXIS_TILT, idx), ev.getAxisValue(MotionEvent.AXIS_ORIENTATION, idx),
+                    first = true)
+                holdAnchorX = ev.getX(idx)
+                holdAnchorY = ev.getY(idx)
+                restartHoldTimer()
+            }
         }
         invalidate()
     }
 
     private fun finishActive() {
+        removeCallbacks(holdRunnable)
         when (mode) {
             Mode.INK -> finishStroke()
+            Mode.LINE -> finishLine()
             Mode.ERASE -> finishErase()
             else -> {}
         }
         mode = Mode.NONE
         activePointerId = NO_POINTER
         livePoints.clear()
+        snappedShape = null
+        liveLine = null
         invalidate()
     }
 
     private fun cancelActive() {
+        removeCallbacks(holdRunnable)
         if (mode == Mode.ERASE) {
             lassoPoints.clear() // un lazo anulado no borra nada
             finishErase() // lo que el círculo ya borró se queda borrado (y se puede deshacer)
         }
-        if (mode == Mode.INK || mode == Mode.ERASE) mode = Mode.NONE
+        if (isDrawingMode()) mode = Mode.NONE
         activePointerId = NO_POINTER
         livePoints.clear()
         lassoPoints.clear()
+        snappedShape = null
+        liveLine = null
         invalidate()
     }
 
     private fun abortFingerGestures() {
-        if ((mode == Mode.INK || mode == Mode.ERASE) && !activeIsStylus) cancelActive()
+        if (isDrawingMode() && !activeIsStylus) cancelActive()
         if (mode == Mode.TRANSFORM) endTransform()
         pinchCandidate = false
     }
@@ -561,9 +622,16 @@ class DrawingView(context: Context) : View(context) {
         viewport.viewToPage.mapPoints(mapBuf)
     }
 
+    private fun addElement(e: PageElement) {
+        drawIntoCaches(e)
+        elements = elements + e
+        onElementAdded?.invoke(e)
+    }
+
     // ------------------------------------------------------------------ trazo
 
     private fun addSamples(ev: MotionEvent, idx: Int) {
+        if (snappedShape != null) return // la figura ya se reconoció: se ignoran los movimientos
         for (h in 0 until ev.historySize) {
             addPoint(
                 ev.getHistoricalX(idx, h), ev.getHistoricalY(idx, h),
@@ -607,6 +675,10 @@ class DrawingView(context: Context) : View(context) {
     }
 
     private fun finishStroke() {
+        snappedShape?.let {
+            addElement(it)
+            return
+        }
         if (livePoints.isEmpty()) return
         // Con suavizado el trazo queda un poco atrás del lápiz: se cierra en la posición real.
         if (smoothing > 0 && livePoints.size > 1) {
@@ -616,13 +688,76 @@ class DrawingView(context: Context) : View(context) {
                     timeMs = rawLastTime - strokeStartTime)
             }
         }
-        val stroke = Stroke(activeStyle, ArrayList(livePoints))
-        drawIntoCaches(stroke)
-        strokes = strokes + stroke
-        onStrokeFinished?.invoke(stroke)
+        addElement(Stroke(activeStyle, ArrayList(livePoints)))
+    }
+
+    // ------------------------------------------------------------------ figuras perfectas
+
+    /** Reinicia la cuenta de 0,5 s cada vez que el lápiz se mueve más que un pequeño radio. */
+    private fun trackHold(vx: Float, vy: Float) {
+        if (snappedShape != null) return
+        if (hypot(vx - holdAnchorX, vy - holdAnchorY) > HOLD_RADIUS_DP * density) {
+            holdAnchorX = vx
+            holdAnchorY = vy
+            restartHoldTimer()
+        }
+    }
+
+    private fun restartHoldTimer() {
+        removeCallbacks(holdRunnable)
+        if (shapesEnabled) postDelayed(holdRunnable, HOLD_MS)
+    }
+
+    /** El lápiz estuvo quieto: si el trazo parece una figura, se muestra la versión limpia. */
+    private fun onHold() {
+        if (mode != Mode.INK || snappedShape != null || livePoints.size < 5) return
+        val xs = FloatArray(livePoints.size) { livePoints[it].x }
+        val ys = FloatArray(livePoints.size) { livePoints[it].y }
+        val r = ShapeRecognizer.recognize(xs, ys) ?: return
+        val highlighter = activeStyle.tool == InkTool.HIGHLIGHTER
+        snappedShape = ShapeElement(
+            kind = r.kind,
+            geometry = r.geometry,
+            color = activeStyle.color,
+            width = activeStyle.width,
+            highlighter = highlighter,
+        )
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        invalidate()
+    }
+
+    // ------------------------------------------------------------------ línea divisoria
+
+    private fun updateLine(vx: Float, vy: Float) {
+        toPage(vx, vy)
+        val g = ShapeRecognizer.snapLine(lineStartX, lineStartY, mapBuf[0], mapBuf[1])
+        liveLine = ShapeElement(ShapeKind.LINE, g, lineColor, lineWidth, lineStyle)
+    }
+
+    private fun finishLine() {
+        val line = liveLine ?: return
+        val g = line.geometry
+        if (hypot(g[2] - g[0], g[3] - g[1]) < 2f) return // un toque, no una línea
+        addElement(line)
     }
 
     // ------------------------------------------------------------------ borrador
+
+    private fun beginErase(ev: MotionEvent, idx: Int) {
+        mode = Mode.ERASE
+        activeEraserMode = eraserMode
+        erasedInGesture.clear()
+        lassoPoints.clear()
+        toPage(ev.getX(idx), ev.getY(idx))
+        eraseLastX = mapBuf[0]
+        eraseLastY = mapBuf[1]
+        if (activeEraserMode == EraserMode.LASSO) {
+            lassoPoints += eraseLastX; lassoPoints += eraseLastY
+        } else {
+            cursorX = ev.getX(idx); cursorY = ev.getY(idx)
+            eraseAlong(eraseLastX, eraseLastY)
+        }
+    }
 
     private fun eraseSamples(ev: MotionEvent, idx: Int) {
         for (h in 0 until ev.historySize) {
@@ -644,27 +779,27 @@ class DrawingView(context: Context) : View(context) {
         }
     }
 
-    /** Borrador circular: elimina todo trazo que toque el círculo en su recorrido desde el punto anterior. */
+    /** Borrador circular: elimina todo elemento que toque el círculo en su recorrido. */
     private fun eraseAlong(px: Float, py: Float) {
         val r = eraserSizeDp * density / 2f / viewport.scale
         var dirty: RectF? = null
-        val hit = ArrayList<Stroke>()
-        for (s in strokes) {
-            if (Geometry.strokeHitBySweptCircle(s, eraseLastX, eraseLastY, px, py, r)) {
-                hit += s
-                if (dirty == null) dirty = RectF(s.bounds) else dirty.union(s.bounds)
+        val hit = ArrayList<PageElement>()
+        for (e in elements) {
+            if (Geometry.elementHitBySweptCircle(e, eraseLastX, eraseLastY, px, py, r)) {
+                hit += e
+                if (dirty == null) dirty = RectF(e.bounds) else dirty.union(e.bounds)
             }
         }
         eraseLastX = px
         eraseLastY = py
-        if (hit.isNotEmpty()) removeStrokes(hit, dirty!!)
+        if (hit.isNotEmpty()) removeElements(hit, dirty!!)
     }
 
-    private fun removeStrokes(hit: List<Stroke>, dirty: RectF) {
-        val gone: MutableSet<Stroke> = Collections.newSetFromMap(IdentityHashMap())
+    private fun removeElements(hit: List<PageElement>, dirty: RectF) {
+        val gone: MutableSet<PageElement> = Collections.newSetFromMap(IdentityHashMap())
         gone.addAll(hit)
         erasedInGesture.addAll(hit)
-        strokes = strokes.filterNot { it in gone }
+        elements = elements.filterNot { it in gone }
         renderRegion(dirty)
     }
 
@@ -673,16 +808,16 @@ class DrawingView(context: Context) : View(context) {
             val poly = lassoPoints.toFloatArray()
             val bounds = Geometry.polygonBounds(poly)
             var dirty: RectF? = null
-            val inside = strokes.filter { Geometry.strokeInsideLasso(it, poly, bounds) }
-            for (s in inside) if (dirty == null) dirty = RectF(s.bounds) else dirty.union(s.bounds)
-            if (inside.isNotEmpty()) removeStrokes(inside, dirty!!)
+            val inside = elements.filter { Geometry.elementInsideLasso(it, poly, bounds) }
+            for (e in inside) if (dirty == null) dirty = RectF(e.bounds) else dirty.union(e.bounds)
+            if (inside.isNotEmpty()) removeElements(inside, dirty!!)
         }
         lassoPoints.clear()
         if (erasedInGesture.isNotEmpty()) {
-            val erased: MutableSet<Stroke> = Collections.newSetFromMap(IdentityHashMap())
+            val erased: MutableSet<PageElement> = Collections.newSetFromMap(IdentityHashMap())
             erased.addAll(erasedInGesture)
             erasedInGesture.clear()
-            onStrokesErased?.invoke(erased)
+            onElementsErased?.invoke(erased)
         }
     }
 
@@ -746,5 +881,9 @@ class DrawingView(context: Context) : View(context) {
     private companion object {
         const val NO_POINTER = -1
         const val FINGER_PRESSURE = 0.5f
+        /** Tiempo quieto al final del trazo para convertirlo en figura perfecta. */
+        const val HOLD_MS = 500L
+        /** "Quieto" = no salir de este radio (dp) mientras se cuenta el tiempo. */
+        const val HOLD_RADIUS_DP = 4f
     }
 }

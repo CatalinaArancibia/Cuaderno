@@ -8,19 +8,16 @@ import cl.catalina.cuaderno.data.db.CuadernoDatabase
 import cl.catalina.cuaderno.data.db.ElementEntity
 import cl.catalina.cuaderno.data.db.NotebookEntity
 import cl.catalina.cuaderno.data.db.PageEntity
-import cl.catalina.cuaderno.ink.model.Stroke
+import cl.catalina.cuaderno.ink.PaperColor
+import cl.catalina.cuaderno.ink.PaperSpec
+import cl.catalina.cuaderno.ink.PaperType
+import cl.catalina.cuaderno.ink.model.PageElement
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
-
-/** Tipos y colores de hoja (la Fase 5 agrega el resto y el selector). */
-object Paper {
-    const val DEFAULT_TYPE = "BLANK"
-    const val DEFAULT_COLOR = "WHITE"
-}
 
 /**
  * Único punto de acceso a los datos: la UI y los ViewModels nunca hablan con Room directamente.
@@ -104,7 +101,7 @@ class NotebookRepository(
     /** Sus cuadernos quedan "sin categoría" (la clave foránea los pone en null). */
     suspend fun deleteCategory(id: Long) = lib.deleteCategory(id)
 
-    suspend fun createNotebook(name: String, categoryId: Long?, cover: Cover): Long = db.withTransaction {
+    suspend fun createNotebook(name: String, categoryId: Long?, cover: Cover, paper: PaperSpec): Long = db.withTransaction {
         val now = System.currentTimeMillis()
         val id = lib.insertNotebook(
             NotebookEntity(
@@ -115,8 +112,8 @@ class NotebookRepository(
                 coverColor = cover.color,
                 coverPattern = cover.pattern.name,
                 coverImage = cover.imageFile,
-                paperType = Paper.DEFAULT_TYPE,
-                paperColor = Paper.DEFAULT_COLOR,
+                paperType = paper.type.name,
+                paperColor = paper.color.name,
                 createdAt = now,
                 updatedAt = now,
             ),
@@ -182,6 +179,16 @@ class NotebookRepository(
         files.deleteCover(nb.coverImage)
     }
 
+    /** Cambia la hoja de una sola página. */
+    suspend fun setPagePaper(pageId: Long, paper: PaperSpec) =
+        pageDao.setPaper(pageId, paper.type.name, paper.color.name)
+
+    /** Cambia la hoja por defecto del cuaderno y la aplica a todas sus páginas. */
+    suspend fun setNotebookPaper(notebookId: Long, paper: PaperSpec) = db.withTransaction {
+        lib.setPaper(notebookId, paper.type.name, paper.color.name)
+        pageDao.clearPaperOverrides(notebookId)
+    }
+
     fun setLastPage(notebookId: Long, index: Int) = enqueue { lib.setLastPage(notebookId, index) }
 
     // ------------------------------------------------------------------ páginas
@@ -225,15 +232,12 @@ class NotebookRepository(
 
     // ------------------------------------------------------------------ elementos
 
-    suspend fun loadStrokes(pageId: Long): List<Stroke> {
+    suspend fun loadElements(pageId: Long): List<PageElement> {
         flush() // por si quedan escrituras de esta página en la cola
         return elementDao.forPage(pageId).mapNotNull { e ->
-            when (e.type) {
-                ElementCodec.TYPE_STROKE -> runCatching { ElementCodec.decodeStroke(e.id, e.data) }
-                    .onFailure { Log.e(TAG, "Elemento ${e.id} ilegible", it) }
-                    .getOrNull()
-                else -> null
-            }
+            runCatching { ElementCodec.decode(e.id, e.type, e.data) }
+                .onFailure { Log.e(TAG, "Elemento ${e.id} ilegible", it) }
+                .getOrNull()
         }
     }
 
@@ -241,8 +245,8 @@ class NotebookRepository(
      * Guarda el paso de [old] a [new] en la página: inserta/actualiza lo nuevo o modificado
      * (distinto objeto con el mismo id) y borra lo que ya no está.
      */
-    fun savePageDiff(pageId: Long, old: List<Stroke>, new: List<Stroke>) {
-        val oldById = HashMap<Long, Stroke>(old.size * 2)
+    fun savePageDiff(pageId: Long, old: List<PageElement>, new: List<PageElement>) {
+        val oldById = HashMap<Long, PageElement>(old.size * 2)
         for (s in old) oldById[s.id] = s
         val upserts = new.filter { oldById[it.id] !== it }
         val newIds = HashSet<Long>(new.size * 2)
@@ -250,7 +254,7 @@ class NotebookRepository(
         val deletes = old.filter { it.id !in newIds }.map { it.id }
         if (upserts.isEmpty() && deletes.isEmpty()) return
         enqueue {
-            val entities = upserts.map { ElementEntity(it.id, pageId, ElementCodec.TYPE_STROKE, ElementCodec.encodeStroke(it)) }
+            val entities = upserts.map { ElementEntity(it.id, pageId, ElementCodec.typeOf(it), ElementCodec.encode(it)) }
             db.withTransaction {
                 deletes.chunked(CHUNK).forEach { elementDao.delete(it) }
                 entities.chunked(CHUNK).forEach { elementDao.upsert(it) }

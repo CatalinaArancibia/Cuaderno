@@ -200,9 +200,9 @@ fun LibraryScreen(
             initialCategoryId = d.categoryId,
             importImage = vm::importCoverImage,
             discardImages = vm::discardCoverImages,
-            onCreate = { name, cat, cover ->
+            onCreate = { name, cat, cover, paper ->
                 dismiss()
-                vm.createNotebook(name, cat, cover, onOpenNotebook)
+                vm.createNotebook(name, cat, cover, paper, onOpenNotebook)
             },
             onDismiss = dismiss,
         )

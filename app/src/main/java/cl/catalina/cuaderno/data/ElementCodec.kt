@@ -1,6 +1,10 @@
 package cl.catalina.cuaderno.data
 
 import cl.catalina.cuaderno.ink.model.InkTool
+import cl.catalina.cuaderno.ink.model.LineStyle
+import cl.catalina.cuaderno.ink.model.PageElement
+import cl.catalina.cuaderno.ink.model.ShapeElement
+import cl.catalina.cuaderno.ink.model.ShapeKind
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.StrokePoint
 import cl.catalina.cuaderno.ink.model.StrokeStyle
@@ -17,6 +21,62 @@ import java.nio.ByteOrder
 object ElementCodec {
 
     const val TYPE_STROKE = "stroke"
+    const val TYPE_SHAPE = "shape"
+
+    private const val SHAPE_VERSION: Byte = 1
+
+    fun typeOf(e: PageElement): String = when (e) {
+        is Stroke -> TYPE_STROKE
+        is ShapeElement -> TYPE_SHAPE
+    }
+
+    fun encode(e: PageElement): ByteArray = when (e) {
+        is Stroke -> encodeStroke(e)
+        is ShapeElement -> encodeShape(e)
+    }
+
+    /** null si el tipo es desconocido (p. ej., datos de una versión futura de la app). */
+    fun decode(id: Long, type: String, data: ByteArray): PageElement? = when (type) {
+        TYPE_STROKE -> decodeStroke(id, data)
+        TYPE_SHAPE -> decodeShape(id, data)
+        else -> null
+    }
+
+    fun encodeShape(s: ShapeElement): ByteArray {
+        val buf = ByteBuffer.allocate(1 + 1 + 4 + 4 + 1 + 1 + 4 + 4 + s.geometry.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(SHAPE_VERSION)
+        buf.put(s.kind.ordinal.toByte())
+        buf.putInt(s.color)
+        buf.putFloat(s.width)
+        buf.put(s.lineStyle.ordinal.toByte())
+        var flags = 0
+        if (s.highlighter) flags = flags or 1
+        if (s.fillColor != null) flags = flags or 2
+        buf.put(flags.toByte())
+        buf.putInt(s.fillColor ?: 0)
+        buf.putInt(s.geometry.size)
+        for (v in s.geometry) buf.putFloat(v)
+        return buf.array()
+    }
+
+    fun decodeShape(id: Long, data: ByteArray): ShapeElement {
+        val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        val version = buf.get()
+        require(version == SHAPE_VERSION) { "Versión de figura desconocida: $version" }
+        val kind = ShapeKind.entries[buf.get().toInt()]
+        val color = buf.getInt()
+        val width = buf.getFloat()
+        val style = LineStyle.entries.getOrElse(buf.get().toInt()) { LineStyle.SOLID }
+        val flags = buf.get().toInt()
+        val fill = buf.getInt()
+        val geometry = FloatArray(buf.getInt()) { buf.getFloat() }
+        return ShapeElement(
+            kind, geometry, color, width, style,
+            highlighter = flags and 1 != 0,
+            fillColor = if (flags and 2 != 0) fill else null,
+            id = id,
+        )
+    }
 
     private const val STROKE_VERSION: Byte = 1
     private const val HEADER_BYTES = 1 + 1 + 4 + 4 + 4 + 4

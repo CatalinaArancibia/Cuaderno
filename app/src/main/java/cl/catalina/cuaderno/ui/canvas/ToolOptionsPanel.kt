@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,10 +40,7 @@ import cl.catalina.cuaderno.ink.model.InkTool
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/**
- * Panel de la herramienta actual: vista previa, grosor, ángulo de la pluma, paleta,
- * favoritos y color personalizado.
- */
+/** Panel de la herramienta de tinta actual (con el ángulo de la punta para la pluma). */
 @Composable
 fun ToolOptionsPanel(
     tools: ToolState,
@@ -53,7 +51,50 @@ fun ToolOptionsPanel(
     modifier: Modifier = Modifier,
 ) {
     val tool = tools.currentTool
-    val style = tools.styleOf(tool)
+    StyleOptionsPanel(
+        title = ToolDefaults.displayName(tool),
+        preview = { m -> StrokePreview(style = tools.currentStrokeStyle, modifier = m) },
+        style = tools.styleOf(tool),
+        widthRange = ToolDefaults.widthRange(tool),
+        palette = ToolDefaults.palette(tool),
+        favorites = tools.favorites,
+        onWidthChange = onWidthChange,
+        onColorChange = onColorChange,
+        onPinFavorite = onPinFavorite,
+        modifier = modifier,
+    ) {
+        if (tool == InkTool.FOUNTAIN) {
+            Text(
+                "Ángulo de la punta: ${tools.nibAngleDeg.roundToInt()}°",
+                style = MaterialTheme.typography.labelLarge,
+            )
+            Slider(
+                value = tools.nibAngleDeg,
+                onValueChange = onNibAngleChange,
+                valueRange = 0f..180f,
+            )
+        }
+    }
+}
+
+/**
+ * Panel genérico de estilo: vista previa, grosor, opciones extra, paleta, favoritos y color
+ * personalizado. Lo usan la tinta y la línea divisoria.
+ */
+@Composable
+fun StyleOptionsPanel(
+    title: String,
+    preview: @Composable (Modifier) -> Unit,
+    style: ToolStyle,
+    widthRange: ClosedFloatingPointRange<Float>,
+    palette: List<Int>,
+    favorites: List<Int>,
+    onWidthChange: (Float) -> Unit,
+    onColorChange: (Int) -> Unit,
+    onPinFavorite: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    extra: @Composable ColumnScope.() -> Unit = {},
+) {
     var showCustom by remember { mutableStateOf(false) }
 
     Surface(
@@ -67,11 +108,10 @@ fun ToolOptionsPanel(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
         ) {
-            Text(ToolDefaults.displayName(tool), style = MaterialTheme.typography.titleMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
-            StrokePreview(
-                style = tools.currentStrokeStyle,
-                modifier = Modifier
+            preview(
+                Modifier
                     .fillMaxWidth()
                     .height(64.dp)
                     .clip(RoundedCornerShape(12.dp))
@@ -84,28 +124,13 @@ fun ToolOptionsPanel(
                 String.format(Locale.getDefault(), "Grosor: %.1f pt", style.width),
                 style = MaterialTheme.typography.labelLarge,
             )
-            Slider(
-                value = style.width,
-                onValueChange = onWidthChange,
-                valueRange = ToolDefaults.widthRange(tool),
-            )
+            Slider(value = style.width, onValueChange = onWidthChange, valueRange = widthRange)
 
-            if (tool == InkTool.FOUNTAIN) {
-                Text(
-                    "Ángulo de la punta: ${tools.nibAngleDeg.roundToInt()}°",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Slider(
-                    value = tools.nibAngleDeg,
-                    onValueChange = onNibAngleChange,
-                    valueRange = 0f..180f,
-                )
-            }
+            extra()
 
             Spacer(Modifier.height(4.dp))
             Text("Colores", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(6.dp))
-            val palette = ToolDefaults.palette(tool)
             for (row in palette.chunked(5)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                     for (c in row) {
@@ -123,7 +148,7 @@ fun ToolOptionsPanel(
             )
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                tools.favorites.forEachIndexed { slot, c ->
+                favorites.forEachIndexed { slot, c ->
                     ColorSwatch(
                         color = c,
                         selected = c == style.color,

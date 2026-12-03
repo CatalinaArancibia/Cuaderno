@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import cl.catalina.cuaderno.data.Cover
 import cl.catalina.cuaderno.data.CoverPattern
 import cl.catalina.cuaderno.data.db.CategoryEntity
+import cl.catalina.cuaderno.ink.PaperSpec
+import cl.catalina.cuaderno.ui.canvas.PaperPicker
 import kotlinx.coroutines.launch
 
 /** Diálogo con un campo de texto (crear/renombrar). */
@@ -172,12 +174,13 @@ fun NewNotebookDialog(
     initialCategoryId: Long?,
     importImage: suspend (Uri) -> String?,
     discardImages: (Collection<String>) -> Unit,
-    onCreate: (name: String, categoryId: Long?, cover: Cover) -> Unit,
+    onCreate: (name: String, categoryId: Long?, cover: Cover, paper: PaperSpec) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var categoryId by remember { mutableStateOf(initialCategoryId) }
     var cover by remember { mutableStateOf(Cover.default) }
+    var paper by remember { mutableStateOf(PaperSpec()) }
     val session = remember { CoverImageSession() }
     var categoryMenu by remember { mutableStateOf(false) }
 
@@ -208,6 +211,10 @@ fun NewNotebookDialog(
                 }
                 Spacer(Modifier.height(12.dp))
                 CoverPicker(cover, { cover = it }, session, importImage)
+                Spacer(Modifier.height(16.dp))
+                Text("Hoja por defecto", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(6.dp))
+                PaperPicker(paper) { paper = it }
             }
         },
         confirmButton = {
@@ -215,7 +222,7 @@ fun NewNotebookDialog(
                 enabled = name.isNotBlank(),
                 onClick = {
                     discardImages(session.unused(cover))
-                    onCreate(name.trim(), categoryId, cover)
+                    onCreate(name.trim(), categoryId, cover, paper)
                 },
             ) { Text("Crear") }
         },

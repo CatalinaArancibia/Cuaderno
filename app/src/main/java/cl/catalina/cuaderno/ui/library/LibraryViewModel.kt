@@ -9,6 +9,7 @@ import cl.catalina.cuaderno.data.Cover
 import cl.catalina.cuaderno.data.CoverPattern
 import cl.catalina.cuaderno.data.db.CategoryEntity
 import cl.catalina.cuaderno.data.db.NotebookEntity
+import cl.catalina.cuaderno.ink.PaperSpec
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -64,8 +65,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteCategory(id: Long) = launch { repo.deleteCategory(id) }
 
     // Cuadernos
-    fun createNotebook(name: String, categoryId: Long?, cover: Cover, onCreated: (Long) -> Unit) = launch {
-        onCreated(repo.createNotebook(name, categoryId, cover))
+    fun createNotebook(name: String, categoryId: Long?, cover: Cover, paper: PaperSpec, onCreated: (Long) -> Unit) = launch {
+        onCreated(repo.createNotebook(name, categoryId, cover, paper))
     }
     fun renameNotebook(id: Long, name: String) = launch { repo.renameNotebook(id, name) }
     fun setCover(id: Long, cover: Cover) = launch { repo.setCover(id, cover) }

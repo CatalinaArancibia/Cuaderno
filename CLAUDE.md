@@ -149,8 +149,9 @@ Referencia funcional solamente: NO uses ni descompiles código de otras apps. To
 
 ## Estado
 - Motor de dibujo: propio sobre Canvas con caché en Bitmap (androidx.ink 1.1 sigue en alpha y sus pinceles personalizados son experimentales). Coordenadas de página en puntos (A4 = 595 × 842).
-- Fases terminadas: 1 (Gradle + lienzo con bolígrafo + diagnóstico + rechazo de palma), 2 (4 herramientas, colores, favoritos, grosor, suavizado, deshacer/rehacer con botones y toques de 2/3 dedos), 3 (borrador circular y con lazo, botón lateral, zoom y desplazamiento con dos dedos), 4 (Room, biblioteca con categorías, cuadernos, portadas, varias páginas, guardado automático)
+- Fases terminadas: 1 (Gradle + lienzo con bolígrafo + diagnóstico + rechazo de palma), 2 (4 herramientas, colores, favoritos, grosor, suavizado, deshacer/rehacer con botones y toques de 2/3 dedos), 3 (borrador circular y con lazo, botón lateral, zoom y desplazamiento con dos dedos), 4 (Room, biblioteca con categorías, cuadernos, portadas, varias páginas, guardado automático), 5 (tipos y colores de hoja por cuaderno y por página, línea divisoria con estilos, figuras perfectas)
 - Base de datos: Room v1 (esquema en app/schemas). Todo cambio de tablas requiere subir la versión y escribir una Migration; nunca migración destructiva.
 - Pendiente de confirmar: qué reporta el botón lateral del T-Pen 2 en el diagnóstico. Hoy el borrador temporal se activa con TOOL_TYPE_ERASER, BUTTON_STYLUS_PRIMARY/SECONDARY o BUTTON_SECONDARY.
-- Siguiente: Fase 5 (tipos de hoja, líneas divisorias y figuras perfectas), cuando Catalina diga "siguiente fase".
-- Pendientes: fases 5 a 19.
+- Modelo de elementos: PageElement (Stroke, ShapeElement). Las líneas divisorias son ShapeElement LINE con estilo; ShapeElement ya trae fillColor para la Fase 14.
+- Siguiente: Fase 6 (lazo de selección: mover, tamaño, rotar, color, copiar, pegar), cuando Catalina diga "siguiente fase".
+- Pendientes: fases 6 a 19.

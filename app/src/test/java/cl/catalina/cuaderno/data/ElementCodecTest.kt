@@ -1,9 +1,13 @@
 package cl.catalina.cuaderno.data
 
 import cl.catalina.cuaderno.ink.model.InkTool
+import cl.catalina.cuaderno.ink.model.LineStyle
+import cl.catalina.cuaderno.ink.model.ShapeElement
+import cl.catalina.cuaderno.ink.model.ShapeKind
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.StrokePoint
 import cl.catalina.cuaderno.ink.model.StrokeStyle
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,5 +34,21 @@ class ElementCodecTest {
             assertTrue(n > prev)
             prev = n
         }
+    }
+
+    @Test
+    fun shapeSurvivesRoundTrip() {
+        val original = ShapeElement(
+            ShapeKind.RECTANGLE, floatArrayOf(10f, 10f, 90f, 10f, 90f, 60f, 10f, 60f),
+            color = 0xFFD32F2F.toInt(), width = 2f, lineStyle = LineStyle.DASHED,
+            highlighter = true, fillColor = 0x5500FF00,
+        )
+        val decoded = ElementCodec.decode(original.id, ElementCodec.typeOf(original), ElementCodec.encode(original)) as ShapeElement
+        assertEquals(original.kind, decoded.kind)
+        assertArrayEquals(original.geometry, decoded.geometry, 0f)
+        assertEquals(original.color, decoded.color)
+        assertEquals(original.lineStyle, decoded.lineStyle)
+        assertEquals(original.highlighter, decoded.highlighter)
+        assertEquals(original.fillColor, decoded.fillColor)
     }
 }

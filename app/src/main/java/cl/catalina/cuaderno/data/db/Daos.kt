@@ -66,6 +66,9 @@ interface LibraryDao {
     @Query("UPDATE notebooks SET updatedAt = :time WHERE id = (SELECT notebookId FROM pages WHERE id = :pageId)")
     suspend fun touchNotebookOfPage(pageId: Long, time: Long)
 
+    @Query("UPDATE notebooks SET paperType = :type, paperColor = :color WHERE id = :id")
+    suspend fun setPaper(id: Long, type: String, color: String)
+
     @Query("SELECT COUNT(*) FROM notebooks")
     suspend fun notebookCount(): Int
 }
@@ -86,6 +89,12 @@ interface PageDao {
 
     @Query("DELETE FROM pages WHERE id = :id")
     suspend fun delete(id: Long)
+
+    @Query("UPDATE pages SET paperType = :type, paperColor = :color WHERE id = :id")
+    suspend fun setPaper(id: Long, type: String?, color: String?)
+
+    @Query("UPDATE pages SET paperType = NULL, paperColor = NULL WHERE notebookId = :notebookId")
+    suspend fun clearPaperOverrides(notebookId: Long)
 
     /** Abre un hueco en [from] corriendo una posición las páginas siguientes. */
     @Query("UPDATE pages SET position = position + 1 WHERE notebookId = :notebookId AND position >= :from")

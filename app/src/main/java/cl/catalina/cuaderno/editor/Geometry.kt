@@ -1,6 +1,8 @@
 package cl.catalina.cuaderno.editor
 
 import android.graphics.RectF
+import cl.catalina.cuaderno.ink.model.PageElement
+import cl.catalina.cuaderno.ink.model.ShapeElement
 import cl.catalina.cuaderno.ink.model.Stroke
 import kotlin.math.max
 import kotlin.math.min
@@ -71,6 +73,50 @@ object Geometry {
         }
         return false
     }
+
+    /** Versión para cualquier elemento de página. */
+    fun elementHitBySweptCircle(e: PageElement, x0: Float, y0: Float, x1: Float, y1: Float, r: Float): Boolean =
+        when (e) {
+            is Stroke -> strokeHitBySweptCircle(e, x0, y0, x1, y1, r)
+            is ShapeElement -> shapeHitBySweptCircle(e, x0, y0, x1, y1, r)
+        }
+
+    private fun shapeHitBySweptCircle(s: ShapeElement, x0: Float, y0: Float, x1: Float, y1: Float, r: Float): Boolean {
+        val b = s.bounds
+        if (max(x0, x1) + r < b.left || min(x0, x1) - r > b.right ||
+            max(y0, y1) + r < b.top || min(y0, y1) - r > b.bottom
+        ) return false
+        val reach = r + s.width / 2f
+        val reach2 = reach * reach
+        val g = s.segments
+        var i = 0
+        while (i < g.size) {
+            if (segmentSegmentDistSq(g[i], g[i + 1], g[i + 2], g[i + 3], x0, y0, x1, y1) <= reach2) return true
+            i += 4
+        }
+        return false
+    }
+
+    fun elementInsideLasso(e: PageElement, poly: FloatArray, polyBounds: RectF, minFraction: Float = 0.6f): Boolean =
+        when (e) {
+            is Stroke -> strokeInsideLasso(e, poly, polyBounds, minFraction)
+            is ShapeElement -> {
+                if (!RectF.intersects(e.bounds, polyBounds)) false
+                else {
+                    val g = e.segments
+                    var inside = 0
+                    var total = 0
+                    var i = 0
+                    while (i < g.size) {
+                        total += 2
+                        if (pointInPolygon(g[i], g[i + 1], poly)) inside++
+                        if (pointInPolygon(g[i + 2], g[i + 3], poly)) inside++
+                        i += 4
+                    }
+                    inside >= total * minFraction
+                }
+            }
+        }
 
     /** ¿El punto está dentro del polígono? (polígono = [x0,y0,x1,y1,...], regla par-impar). */
     fun pointInPolygon(x: Float, y: Float, poly: FloatArray): Boolean {

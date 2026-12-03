@@ -11,7 +11,12 @@ import cl.catalina.cuaderno.input.StylusInput
 import cl.catalina.cuaderno.ink.EraserMode
 import cl.catalina.cuaderno.ink.ToolDefaults
 import cl.catalina.cuaderno.ink.model.InkTool
-import cl.catalina.cuaderno.ink.model.Stroke
+import cl.catalina.cuaderno.ink.PaperColor
+import cl.catalina.cuaderno.ink.PaperSpec
+import cl.catalina.cuaderno.ink.PaperType
+import cl.catalina.cuaderno.ink.ToolSelection
+import cl.catalina.cuaderno.ink.model.LineStyle
+import cl.catalina.cuaderno.ink.model.PageElement
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,7 +28,7 @@ import kotlinx.coroutines.launch
 /** Lo que la UI necesita saber de la página abierta. */
 data class PageUiState(
     val pageId: Long? = null,
-    val strokes: List<Stroke> = emptyList(),
+    val elements: List<PageElement> = emptyList(),
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     /** false mientras se leen los trazos de la base de datos (no se puede escribir aún). */
@@ -34,6 +39,10 @@ data class NotebookUiState(
     val notebook: NotebookEntity? = null,
     val pageCount: Int = 0,
     val pageIndex: Int = 0,
+    /** Hoja de la página actual (la propia o la del cuaderno por defecto). */
+    val paper: PaperSpec = PaperSpec(),
+    /** ¿La página actual tiene una hoja distinta a la del cuaderno? */
+    val pageHasOwnPaper: Boolean = false,
 )
 
 /**
@@ -65,7 +74,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Una página recién creada que hay que mostrar en cuanto aparezca en la lista. */
     private var pendingSelectPageId: Long? = null
     /** Historial de deshacer de cada página visitada (en memoria mientras el cuaderno está abierto). */
-    private val histories = HashMap<Long, UndoHistory<List<Stroke>>>()
+    private val histories = HashMap<Long, UndoHistory<List<PageElement>>>()
     private var openJob: Job? = null
     private var loadJob: Job? = null
 
@@ -81,7 +90,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         notebookId = id
         openJob = viewModelScope.launch {
             val first = repo.notebookFlow(id).first() ?: return@launch
-            launch { repo.notebookFlow(id).collect { nb -> _notebook.update { it.copy(notebook = nb) } } }
+            launch {
+                repo.notebookFlow(id).collect { nb ->
+                    _notebook.update { it.copy(notebook = nb) }
+                    publishPaper()
+                }
+            }
             var initial = true
             repo.pagesFlow(id).collect { list ->
                 pages = list
@@ -118,6 +132,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (pages.isEmpty()) return
         val index = requested.coerceIn(0, pages.size - 1)
         _notebook.update { it.copy(pageCount = pages.size, pageIndex = index) }
+        publishPaper()
         val page = pages[index]
         if (page.id == currentPageId) return
         currentPageId = page.id
@@ -128,11 +143,36 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             _page.value = PageUiState(pageId = page.id, loaded = false)
             loadJob?.cancel()
             loadJob = viewModelScope.launch {
-                val strokes = repo.loadStrokes(page.id)
-                histories[page.id] = UndoHistory(strokes)
+                val elements = repo.loadElements(page.id)
+                histories[page.id] = UndoHistory(elements)
                 if (currentPageId == page.id) publishPage()
             }
         }
+    }
+
+    private fun publishPaper() {
+        val nb = _notebook.value.notebook ?: return
+        val page = pages.getOrNull(_notebook.value.pageIndex) ?: return
+        val type = page.paperType ?: nb.paperType
+        val color = page.paperColor ?: nb.paperColor
+        _notebook.update {
+            it.copy(
+                paper = PaperSpec(PaperType.from(type), PaperColor.from(color)),
+                pageHasOwnPaper = page.paperType != null,
+            )
+        }
+    }
+
+    /** Cambia la hoja solo de la página actual. */
+    fun setPagePaper(paper: PaperSpec) {
+        val id = currentPageId ?: return
+        viewModelScope.launch { repo.setPagePaper(id, paper) }
+    }
+
+    /** Cambia la hoja de todo el cuaderno (y la deja como predeterminada para páginas nuevas). */
+    fun setNotebookPaper(paper: PaperSpec) {
+        val nb = notebookId ?: return
+        viewModelScope.launch { repo.setNotebookPaper(nb, paper) }
     }
 
     fun goToPage(index: Int) = showPage(index)
@@ -172,15 +212,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ contenido de la página
 
-    private fun currentHistory(): UndoHistory<List<Stroke>>? = currentPageId?.let { histories[it] }
+    private fun currentHistory(): UndoHistory<List<PageElement>>? = currentPageId?.let { histories[it] }
 
-    fun addStroke(stroke: Stroke) {
+    fun addElement(element: PageElement) {
         val h = currentHistory() ?: return
-        commit(h, h.current + stroke)
+        commit(h, h.current + element)
     }
 
     /** Un gesto de borrado completo = un solo paso de deshacer. */
-    fun eraseStrokes(erased: Set<Stroke>) {
+    fun eraseElements(erased: Set<PageElement>) {
         val h = currentHistory() ?: return
         if (erased.isEmpty()) return
         commit(h, h.current.filterNot { it in erased })
@@ -204,13 +244,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Toda modificación de la página pasa por aquí: queda en el historial y se guarda. */
-    private fun commit(h: UndoHistory<List<Stroke>>, newStrokes: List<Stroke>) {
+    private fun commit(h: UndoHistory<List<PageElement>>, newElements: List<PageElement>) {
         val before = h.current
-        h.push(newStrokes)
-        saveAndPublish(before, newStrokes)
+        h.push(newElements)
+        saveAndPublish(before, newElements)
     }
 
-    private fun saveAndPublish(before: List<Stroke>, after: List<Stroke>) {
+    private fun saveAndPublish(before: List<PageElement>, after: List<PageElement>) {
         currentPageId?.let { repo.savePageDiff(it, before, after) }
         publishPage()
     }
@@ -229,9 +269,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         prefs.save(new)
     }
 
-    fun selectTool(tool: InkTool) = updateTools { it.copy(currentTool = tool, eraserSelected = false) }
+    fun selectTool(tool: InkTool) = updateTools { it.copy(currentTool = tool, selection = ToolSelection.INK) }
 
-    fun selectEraser() = updateTools { it.copy(eraserSelected = true) }
+    fun selectEraser() = updateTools { it.copy(selection = ToolSelection.ERASER) }
+
+    fun selectLine() = updateTools { it.copy(selection = ToolSelection.LINE) }
+
+    fun setLineStyle(style: LineStyle) = updateTools { it.copy(lineStyle = style) }
+
+    fun setShapesEnabled(enabled: Boolean) = updateTools { it.copy(shapesEnabled = enabled) }
 
     fun setEraserMode(mode: EraserMode) = updateTools { it.copy(eraserMode = mode) }
 
@@ -239,19 +285,24 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         it.copy(eraserSizeDp = sizeDp.coerceIn(ToolDefaults.eraserSizeRange))
     }
 
-    /** Elegir un color vuelve a la herramienta de tinta (si estaba el borrador). */
+    /** Color de la línea si está elegida; si no, de la tinta (y si estaba el borrador, vuelve a la tinta). */
     fun setColor(color: Int) = updateTools {
-        it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(color = color)).copy(eraserSelected = false)
+        if (it.selection == ToolSelection.LINE) it.copy(line = it.line.copy(color = color))
+        else it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(color = color)).copy(selection = ToolSelection.INK)
     }
 
     fun setWidth(width: Float) = updateTools {
-        val w = width.coerceIn(ToolDefaults.widthRange(it.currentTool))
-        it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(width = w))
+        if (it.selection == ToolSelection.LINE) {
+            it.copy(line = it.line.copy(width = width.coerceIn(ToolDefaults.lineWidthRange)))
+        } else {
+            val w = width.coerceIn(ToolDefaults.widthRange(it.currentTool))
+            it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(width = w))
+        }
     }
 
-    /** Fija el color actual de la herramienta en la casilla de favorito [slot]. */
+    /** Fija el color actual (de la línea o de la tinta) en la casilla de favorito [slot]. */
     fun pinFavorite(slot: Int) = updateTools {
-        val color = it.styleOf(it.currentTool).color
+        val color = it.activeStyle.color
         it.copy(favorites = it.favorites.toMutableList().also { list -> list[slot] = color })
     }
 
