@@ -1,0 +1,130 @@
+# Proyecto "Cuaderno" — instrucciones para Claude Code
+
+## Contexto
+Proyecto nuevo de Android Studio (Empty Activity, Kotlin, Jetpack Compose, Kotlin DSL, minSdk 26, package cl.catalina.cuaderno). Quiero construir "Cuaderno": una app personal de notas a mano para mi tablet TCL TAB A1 Plus con el lápiz TCL T-Pen 2 original, al estilo de GoodNotes, FreeNotes o Kilonotes, sin anuncios ni rastreo. Soy estudiante de Ingeniería en Informática: sé programar, pero soy nueva en Android, así que explícame brevemente qué hace cada archivo que crees o modifiques.
+
+## Stack
+- Kotlin + Jetpack Compose (Material 3), arquitectura MVVM (ViewModel + StateFlow), Room para persistencia, kotlinx.serialization donde sirva.
+- Motor de dibujo: evalúa primero Jetpack Ink (androidx.ink) junto con el renderizado de baja latencia de androidx.graphics. Si no está lo bastante estable o no cubre lo que necesito, usa un motor propio sobre Canvas con caché en Bitmap. Antes de empezar, explícame en 3–4 líneas qué elegiste y por qué.
+- ML Kit Digital Ink Recognition (on-device) para reconocer escritura en español.
+- android.graphics.pdf.PdfRenderer para mostrar PDFs y PdfDocument para exportarlos.
+- No agregues otras librerías de terceros sin preguntarme.
+
+## Modelo de datos
+Categoría (ej. "Semestre 7", "Personal") → Cuaderno (nombre, portada, tipo de hoja por defecto, PDF de origen opcional) → Página (tipo de hoja o página de PDF de fondo, orden, marcador opcional) → Elementos:
+- Trazo: herramienta, color, grosor base, puntos (x, y, presión, tiempo, inclinación si está disponible)
+- Línea divisoria: inicio, fin, estilo, color, grosor
+- Figura: tipo, geometría, color, grosor
+- Bloque de texto: texto, fuente, tamaño, color, posición, rotación (viene de convertir la escritura o del teclado)
+- Imagen: archivo interno, posición, tamaño, rotación
+  Además, un índice de búsqueda con el texto reconocido por página.
+
+## Funciones
+
+### 1. Biblioteca de cuadernos
+- Sección de cuadernos agrupados por categorías plegables (ej. semestres). Crear, renombrar, reordenar y eliminar categorías.
+- Crear, renombrar, mover entre categorías, duplicar y eliminar cuadernos (con confirmación).
+- Portadas: un set prediseñado (colores lisos y patrones dibujados con código) y opción de usar una imagen propia con el Photo Picker de Android (sin pedir permisos de almacenamiento). La imagen se copia al almacenamiento interno.
+- Vista en grilla con la portada y el nombre; búsqueda por nombre de cuaderno.
+- Botón "Importar PDF" que crea un cuaderno nuevo a partir de un PDF (ver punto 10).
+
+### 2. Hojas
+- Tipos: blanca, rayada, punteada y cuadriculada; colores de papel blanco, crema y oscuro.
+- Tipo de hoja por defecto en cada cuaderno, con la posibilidad de cambiarlo por página.
+- Tamaño A4 vertical. Agregar, duplicar y eliminar páginas.
+
+### 3. Herramientas de escritura (cada una con su propio color y grosor recordados)
+- Bolígrafo: grosor casi constante, con una leve variación por presión.
+- Pluma (fuente): grosor según la presión y según la dirección del trazo, simulando una punta biselada con un ángulo configurable.
+- Lápiz: textura granulada; la opacidad y el grosor varían con la presión.
+- Marcador / destacador: semitransparente, punta plana, y se dibuja DEBAJO de la tinta y del texto para no taparlos.
+- Paleta de colores por herramienta (8–10 predefinidos), un selector de color personalizado y 5 colores favoritos fijables.
+- Slider de grosor con vista previa del trazo.
+- Suavizado opcional y ligero del trazo, ajustable en ajustes (0 = desactivado).
+
+### 4. Borrador
+- Borrador de trazo completo con cursor circular visible: todo elemento que toque el círculo se elimina entero. El tamaño del círculo es ajustable.
+- Borrador con lazo: dibujo un contorno libre y se eliminan los elementos que quedan dentro.
+- Si el T-Pen 2 tiene botón lateral, mantenerlo presionado activa el borrador temporalmente (detecta BUTTON_STYLUS_PRIMARY / TOOL_TYPE_ERASER).
+
+### 5. Deshacer / rehacer
+- Historial por página, de al menos 100 pasos, que cubra TODAS las acciones: trazos, borrados, movimientos, cambios de color o tamaño, conversiones a texto, imágenes, figuras y pegados.
+- Botones en la barra; además, toque rápido con dos dedos (sin arrastrar) para deshacer y toque rápido con tres dedos para rehacer. Estos toques no deben interferir con el zoom y el desplazamiento de dos dedos.
+
+### 6. Líneas divisorias y figuras
+- Herramienta "línea": arrastro y se dibuja una línea recta, con ajuste automático a horizontal/vertical cerca de 0°/90°. Estilos: continua, punteada y discontinua; color y grosor configurables.
+- Figuras perfectas: si dibujo a mano un círculo, elipse, rectángulo, triángulo, línea o flecha y mantengo el lápiz quieto 0,5 s al final, se reemplaza por la figura limpia. Se puede activar o desactivar.
+
+### 7. Lazo de selección (editar, no solo borrar)
+- Selecciono elementos con un lazo libre y aparece un menú: mover, cambiar tamaño (manteniendo la proporción), rotar, cambiar color, copiar, cortar, pegar, duplicar, eliminar y "Convertir a texto".
+- El portapapeles interno debe funcionar también entre páginas y entre cuadernos.
+
+### 8. Escritura a texto con fuentes bonitas (ML Kit Digital Ink Recognition) — FUNCIÓN CLAVE
+- Al seleccionar trazos con el lazo y elegir "Convertir a texto", ML Kit reconoce la escritura en español y la reemplaza por un bloque de texto en la fuente elegida, conservando el color, la posición y un tamaño similar al de la letra original.
+- Antes de reemplazar, muestra las 3 mejores alternativas de reconocimiento para que elija o corrija el texto.
+- Modo "Embellecer al escribir" (interruptor en la barra): al levantar el lápiz y pasar 1,5 s sin escribir, convierte automáticamente lo último que escribí. Agrupa los trazos por línea según la posición y el tiempo.
+- Todo se puede revertir con deshacer y los bloques de texto siguen siendo editables (tocar para editar con el teclado, cambiar la fuente, el tamaño y el color).
+- Fuentes incluidas, de Google Fonts con licencia OFL: Caveat, Patrick Hand, Dancing Script, Indie Flower, Kalam, Shadows Into Light, Gochi Hand y Pacifico. Ponlas en res/font y deja documentado cómo agregar más .ttf.
+- El modelo de español se descarga una sola vez, con aviso y barra de progreso. Después funciona sin internet. Usa el permiso INTERNET solo para esa descarga.
+
+### 9. Búsqueda en mi escritura
+- En segundo plano (WorkManager), reconoce con ML Kit los trazos de cada página y guarda el texto en un índice (Room FTS).
+- Barra de búsqueda global que encuentra palabras en todos los cuadernos (escritura a mano, bloques de texto y texto de los PDF importados). Al tocar un resultado se abre la página con la zona resaltada.
+
+### 10. Importar PDF y escribir encima
+- Importar un PDF (guías, diapositivas) con el selector de documentos del sistema, sin permisos de almacenamiento. Se copia al almacenamiento interno.
+- Cada página del PDF es el fondo de una página del cuaderno, renderizada con PdfRenderer en alta resolución según el zoom. Todas las herramientas funcionan encima.
+- Se pueden insertar páginas en blanco entre las del PDF.
+- Al exportar, las anotaciones se combinan con el PDF.
+
+### 11. Imágenes y texto con teclado
+- Insertar imágenes desde la galería (Photo Picker) o pegar desde el portapapeles; mover, cambiar el tamaño y rotar.
+- Cuadro de texto escrito con teclado, con las mismas fuentes que la función 8.
+
+### 12. Navegación: miniaturas y marcadores
+- Vista de miniaturas de todas las páginas del cuaderno en una grilla: tocar para ir, arrastrar para reordenar, seleccionar varias para eliminar o duplicar.
+- Marcadores / pestañas de colores con nombre (ej. "Unidad 2"), que aparecen como pestañas en el borde de la página y en una lista para saltar rápido.
+
+### 13. Rechazo de palma (MUY IMPORTANTE)
+- Mi lápiz es el TCL T-Pen 2 (activo). Por defecto solo TOOL_TYPE_STYLUS y TOOL_TYPE_ERASER dibujan o borran.
+- TOOL_TYPE_FINGER nunca dibuja: con dos dedos hace zoom y desplazamiento.
+- Ignora todos los toques de dedo mientras el lápiz esté en contacto o en hover (ACTION_HOVER_ENTER/EXIT), y durante 300 ms después de levantarlo.
+- En ajustes, opción "permitir dibujar con el dedo" para usar la app sin lápiz.
+
+### 14. Rendimiento
+- Trazo fluido y de baja latencia: usa los puntos históricos de MotionEvent.
+- Los elementos ya terminados se renderizan en caché. No recompongas toda la pantalla en cada movimiento.
+- Debe funcionar bien con páginas de más de 1.000 trazos y con PDFs de más de 100 páginas (renderizado perezoso y caché de páginas).
+
+### 15. Guardado, exportación y respaldo
+- Guardado automático continuo en Room. Nunca debo perder lo escrito si cierro la app.
+- Exportar una página a PNG y un cuaderno completo (o un rango de páginas) a PDF, guardados en Descargas/Cuaderno mediante MediaStore.
+- Copia de seguridad completa (un .zip con la base de datos, las portadas, las imágenes y los PDFs) y restauración.
+
+## Diseño
+- Interfaz limpia, inspirada en cuadernos de papel. Barra de herramientas flotante y compacta, que se puede ocultar para escribir a pantalla completa.
+- Tema claro y oscuro. Optimizada para tablet en horizontal y vertical.
+
+## Reglas de trabajo
+- Trabaja en FASES y DETENTE al terminar cada una para que yo compile y pruebe en la tablet. No avances hasta que te diga "siguiente fase".
+    - Fase 1: configuración de Gradle y dependencias + lienzo básico con bolígrafo + pantalla de diagnóstico (accesible desde un botón) que muestre en vivo getToolType(), getPressure(), getTouchMajor(), getButtonState() y la inclinación de cada puntero, para confirmar cómo reporta mi T-Pen 2 + rechazo de palma.
+    - Fase 2: las 4 herramientas de escritura, colores, favoritos, grosor y deshacer/rehacer.
+    - Fase 3: borrador circular, borrador con lazo, botón lateral del lápiz, zoom y desplazamiento.
+    - Fase 4: Room, biblioteca con categorías, cuadernos, portadas, varias páginas y guardado automático.
+    - Fase 5: tipos de hoja, líneas divisorias y figuras perfectas.
+    - Fase 6: lazo de selección (mover, tamaño, rotar, color, copiar, pegar).
+    - Fase 7: ML Kit — convertir a texto, alternativas, modo "Embellecer al escribir" y fuentes.
+    - Fase 8: búsqueda en la escritura (índice en segundo plano + búsqueda global).
+    - Fase 9: importar PDF y escribir encima.
+    - Fase 10: imágenes y cuadros de texto con teclado.
+    - Fase 11: miniaturas, reordenar páginas y marcadores.
+    - Fase 12: exportar PNG/PDF y copia de seguridad.
+    - Fase 13: pulido (tema oscuro, barra ocultable, ícono de la app, rendimiento, pruebas finales).
+- Al final de cada fase, ejecuta ./gradlew assembleDebug y corrige todos los errores antes de entregármela.
+- Después de cada fase, dame un resumen corto: qué cambió, qué debo probar en la tablet y cualquier decisión que debas consultarme.
+- Si algo de lo pedido no es viable técnicamente o hay una mejor forma de hacerlo, dímelo antes de implementarlo.
+- Mantén actualizada en este mismo archivo una sección "Estado" con las fases terminadas y las pendientes.
+
+## Estado
+- Fases terminadas: ninguna
+- Siguiente: explicar la elección del motor de dibujo y hacer la Fase 1

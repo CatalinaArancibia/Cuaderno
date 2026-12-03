@@ -1,0 +1,33 @@
+# Gradle
+.gradle/
+build/
+**/build/
+.kotlin/
+
+# Archivos locales (ruta del SDK, claves)
+local.properties
+*.keystore
+*.jks
+
+# Android Studio / IntelliJ
+*.iml
+.idea/*
+!.idea/codeStyles/
+!.idea/runConfigurations.xml
+captures/
+.externalNativeBuild/
+.cxx/
+.navigation/
+
+# Generados
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+output-metadata.json
+
+# Logs y SO
+*.log
+.DS_Store
+Thumbs.db
