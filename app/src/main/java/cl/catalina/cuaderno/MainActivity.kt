@@ -8,12 +8,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import cl.catalina.cuaderno.input.PalmRejection
 import cl.catalina.cuaderno.input.StylusInput
-import cl.catalina.cuaderno.ui.canvas.CanvasScreen
+import cl.catalina.cuaderno.ui.canvas.EditorScreen
 import cl.catalina.cuaderno.ui.diagnostics.DiagnosticsScreen
+import cl.catalina.cuaderno.ui.library.LibraryScreen
 import cl.catalina.cuaderno.ui.theme.CuadernoTheme
 
 /**
@@ -26,7 +28,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             CuadernoTheme {
-                CuadernoApp()
+                AppRoot()
             }
         }
     }
@@ -51,13 +53,26 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Navegación mínima de la Fase 1: lienzo ↔ diagnóstico. */
+/**
+ * Navegación de la app: biblioteca → editor de un cuaderno, y la pantalla de diagnóstico.
+ * Es un simple "estado guardable" (sobrevive a la rotación) en vez de una librería de navegación.
+ */
 @Composable
-fun CuadernoApp() {
+fun AppRoot() {
+    var notebookId by rememberSaveable { mutableLongStateOf(NO_NOTEBOOK) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
-    if (showDiagnostics) {
-        DiagnosticsScreen(onBack = { showDiagnostics = false })
-    } else {
-        CanvasScreen(onOpenDiagnostics = { showDiagnostics = true })
+    when {
+        showDiagnostics -> DiagnosticsScreen(onBack = { showDiagnostics = false })
+        notebookId != NO_NOTEBOOK -> EditorScreen(
+            notebookId = notebookId,
+            onBack = { notebookId = NO_NOTEBOOK },
+            onOpenDiagnostics = { showDiagnostics = true },
+        )
+        else -> LibraryScreen(
+            onOpenNotebook = { notebookId = it },
+            onOpenDiagnostics = { showDiagnostics = true },
+        )
     }
 }
+
+private const val NO_NOTEBOOK = -1L

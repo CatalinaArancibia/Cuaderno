@@ -1,0 +1,267 @@
+package cl.catalina.cuaderno.data
+
+import android.content.Context
+import android.util.Log
+import androidx.room.withTransaction
+import cl.catalina.cuaderno.data.db.CategoryEntity
+import cl.catalina.cuaderno.data.db.CuadernoDatabase
+import cl.catalina.cuaderno.data.db.ElementEntity
+import cl.catalina.cuaderno.data.db.NotebookEntity
+import cl.catalina.cuaderno.data.db.PageEntity
+import cl.catalina.cuaderno.ink.model.Stroke
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+
+/** Tipos y colores de hoja (la Fase 5 agrega el resto y el selector). */
+object Paper {
+    const val DEFAULT_TYPE = "BLANK"
+    const val DEFAULT_COLOR = "WHITE"
+}
+
+/**
+ * Único punto de acceso a los datos: la UI y los ViewModels nunca hablan con Room directamente.
+ *
+ * Guardado automático: cada cambio de una página se convierte en una "diferencia"
+ * (elementos nuevos/modificados y eliminados) que se encola y se escribe en segundo plano,
+ * en orden, dentro de una transacción. La cola vive en el ámbito de la aplicación, no de una
+ * pantalla, así que una escritura no se cancela aunque cierres el cuaderno.
+ */
+class NotebookRepository(
+    context: Context,
+    private val db: CuadernoDatabase,
+    appScope: CoroutineScope,
+) {
+    private val lib = db.libraryDao()
+    private val pageDao = db.pageDao()
+    private val elementDao = db.elementDao()
+    val files = FileStore(context)
+    private val prefs = context.getSharedPreferences("repositorio", Context.MODE_PRIVATE)
+
+    private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+
+    init {
+        appScope.launch(Dispatchers.IO) {
+            elementDao.maxId()?.let(Ids::ensureAbove)
+            for (write in writes) {
+                try {
+                    write()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error al guardar", e)
+                }
+            }
+        }
+    }
+
+    private fun enqueue(write: suspend () -> Unit) {
+        writes.trySend(write)
+    }
+
+    /** Espera a que se escriba todo lo pendiente. */
+    suspend fun flush() {
+        val done = CompletableDeferred<Unit>()
+        writes.send { done.complete(Unit) }
+        done.await()
+    }
+
+    // ------------------------------------------------------------------ biblioteca
+
+    val categories: Flow<List<CategoryEntity>> = lib.categoriesFlow()
+    val notebooks: Flow<List<NotebookEntity>> = lib.notebooksFlow()
+
+    fun notebookFlow(id: Long): Flow<NotebookEntity?> = lib.notebookFlow(id)
+
+    /** La primera vez que se abre la app crea la categoría "Personal". */
+    suspend fun seedIfNeeded() {
+        if (prefs.getBoolean("seeded", false)) return
+        if (lib.categories().isEmpty() && lib.notebookCount() == 0) {
+            lib.insertCategory(CategoryEntity(name = "Personal", position = 0))
+        }
+        prefs.edit().putBoolean("seeded", true).apply()
+    }
+
+    suspend fun createCategory(name: String) {
+        lib.insertCategory(CategoryEntity(name = name.trim(), position = lib.maxCategoryPosition() + 1))
+    }
+
+    suspend fun renameCategory(id: Long, name: String) = lib.renameCategory(id, name.trim())
+
+    suspend fun setCategoryCollapsed(id: Long, collapsed: Boolean) = lib.setCollapsed(id, collapsed)
+
+    /** Mueve la categoría [delta] lugares (-1 = subir, +1 = bajar). */
+    suspend fun moveCategory(id: Long, delta: Int) = db.withTransaction {
+        val list = lib.categories().toMutableList()
+        val i = list.indexOfFirst { it.id == id }
+        val j = i + delta
+        if (i < 0 || j !in list.indices) return@withTransaction
+        val tmp = list[i]; list[i] = list[j]; list[j] = tmp
+        lib.updateCategories(list.mapIndexed { pos, c -> c.copy(position = pos) })
+    }
+
+    /** Sus cuadernos quedan "sin categoría" (la clave foránea los pone en null). */
+    suspend fun deleteCategory(id: Long) = lib.deleteCategory(id)
+
+    suspend fun createNotebook(name: String, categoryId: Long?, cover: Cover): Long = db.withTransaction {
+        val now = System.currentTimeMillis()
+        val id = lib.insertNotebook(
+            NotebookEntity(
+                name = name.trim(),
+                categoryId = categoryId,
+                position = lib.maxNotebookPosition(categoryId) + 1,
+                coverKind = if (cover.isImage) "IMAGE" else "COLOR",
+                coverColor = cover.color,
+                coverPattern = cover.pattern.name,
+                coverImage = cover.imageFile,
+                paperType = Paper.DEFAULT_TYPE,
+                paperColor = Paper.DEFAULT_COLOR,
+                createdAt = now,
+                updatedAt = now,
+            ),
+        )
+        pageDao.insert(PageEntity(notebookId = id, position = 0, updatedAt = now))
+        id
+    }
+
+    suspend fun renameNotebook(id: Long, name: String) {
+        val nb = lib.notebook(id) ?: return
+        lib.updateNotebook(nb.copy(name = name.trim(), updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun setCover(id: Long, cover: Cover) {
+        val nb = lib.notebook(id) ?: return
+        if (nb.coverImage != null && nb.coverImage != cover.imageFile) files.deleteCover(nb.coverImage)
+        lib.updateNotebook(
+            nb.copy(
+                coverKind = if (cover.isImage) "IMAGE" else "COLOR",
+                coverColor = cover.color,
+                coverPattern = cover.pattern.name,
+                coverImage = cover.imageFile,
+            ),
+        )
+    }
+
+    suspend fun moveNotebook(id: Long, categoryId: Long?) {
+        val nb = lib.notebook(id) ?: return
+        if (nb.categoryId == categoryId) return
+        lib.updateNotebook(nb.copy(categoryId = categoryId, position = lib.maxNotebookPosition(categoryId) + 1))
+    }
+
+    /** Copia completa: cuaderno, portada, páginas y elementos (con ids nuevos). */
+    suspend fun duplicateNotebook(id: Long): Long? {
+        flush()
+        val nb = lib.notebook(id) ?: return null
+        val coverCopy = nb.coverImage?.let { files.copyCover(it) }
+        return db.withTransaction {
+            val now = System.currentTimeMillis()
+            val newId = lib.insertNotebook(
+                nb.copy(
+                    id = 0,
+                    name = "${nb.name} (copia)",
+                    position = lib.maxNotebookPosition(nb.categoryId) + 1,
+                    coverImage = coverCopy,
+                    coverKind = if (coverCopy != null) "IMAGE" else "COLOR",
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+            for (page in pageDao.pages(id)) {
+                val newPageId = pageDao.insert(page.copy(id = 0, notebookId = newId, updatedAt = now))
+                copyElements(page.id, newPageId)
+            }
+            newId
+        }
+    }
+
+    suspend fun deleteNotebook(id: Long) {
+        flush()
+        val nb = lib.notebook(id) ?: return
+        lib.deleteNotebook(id) // páginas y elementos se borran en cascada
+        files.deleteCover(nb.coverImage)
+    }
+
+    fun setLastPage(notebookId: Long, index: Int) = enqueue { lib.setLastPage(notebookId, index) }
+
+    // ------------------------------------------------------------------ páginas
+
+    fun pagesFlow(notebookId: Long): Flow<List<PageEntity>> = pageDao.pagesFlow(notebookId)
+
+    /** Inserta una página en blanco en [position]. Devuelve su id. */
+    suspend fun addPage(notebookId: Long, position: Int): Long {
+        flush()
+        return db.withTransaction {
+            pageDao.shiftForward(notebookId, position)
+            pageDao.insert(PageEntity(notebookId = notebookId, position = position, updatedAt = System.currentTimeMillis()))
+        }
+    }
+
+    /** Duplica la página justo después de sí misma. Devuelve el id de la copia. */
+    suspend fun duplicatePage(pageId: Long): Long? {
+        flush()
+        val page = pageDao.page(pageId) ?: return null
+        return db.withTransaction {
+            pageDao.shiftForward(page.notebookId, page.position + 1)
+            val newId = pageDao.insert(page.copy(id = 0, position = page.position + 1, updatedAt = System.currentTimeMillis()))
+            copyElements(pageId, newId)
+            newId
+        }
+    }
+
+    suspend fun deletePage(pageId: Long) {
+        flush()
+        val page = pageDao.page(pageId) ?: return
+        db.withTransaction {
+            pageDao.delete(pageId)
+            pageDao.shiftBack(page.notebookId, page.position)
+        }
+    }
+
+    private suspend fun copyElements(fromPage: Long, toPage: Long) {
+        val copies = elementDao.forPage(fromPage).map { ElementEntity(Ids.next(), toPage, it.type, it.data) }
+        copies.chunked(CHUNK).forEach { elementDao.upsert(it) }
+    }
+
+    // ------------------------------------------------------------------ elementos
+
+    suspend fun loadStrokes(pageId: Long): List<Stroke> {
+        flush() // por si quedan escrituras de esta página en la cola
+        return elementDao.forPage(pageId).mapNotNull { e ->
+            when (e.type) {
+                ElementCodec.TYPE_STROKE -> runCatching { ElementCodec.decodeStroke(e.id, e.data) }
+                    .onFailure { Log.e(TAG, "Elemento ${e.id} ilegible", it) }
+                    .getOrNull()
+                else -> null
+            }
+        }
+    }
+
+    /**
+     * Guarda el paso de [old] a [new] en la página: inserta/actualiza lo nuevo o modificado
+     * (distinto objeto con el mismo id) y borra lo que ya no está.
+     */
+    fun savePageDiff(pageId: Long, old: List<Stroke>, new: List<Stroke>) {
+        val oldById = HashMap<Long, Stroke>(old.size * 2)
+        for (s in old) oldById[s.id] = s
+        val upserts = new.filter { oldById[it.id] !== it }
+        val newIds = HashSet<Long>(new.size * 2)
+        for (s in new) newIds += s.id
+        val deletes = old.filter { it.id !in newIds }.map { it.id }
+        if (upserts.isEmpty() && deletes.isEmpty()) return
+        enqueue {
+            val entities = upserts.map { ElementEntity(it.id, pageId, ElementCodec.TYPE_STROKE, ElementCodec.encodeStroke(it)) }
+            db.withTransaction {
+                deletes.chunked(CHUNK).forEach { elementDao.delete(it) }
+                entities.chunked(CHUNK).forEach { elementDao.upsert(it) }
+                lib.touchNotebookOfPage(pageId, System.currentTimeMillis())
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "NotebookRepository"
+        /** SQLite limita los parámetros por consulta; se escribe en tandas. */
+        const val CHUNK = 400
+    }
+}

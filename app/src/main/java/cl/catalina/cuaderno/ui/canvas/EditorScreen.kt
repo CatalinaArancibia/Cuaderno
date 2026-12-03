@@ -19,7 +19,18 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -46,16 +57,27 @@ import cl.catalina.cuaderno.ink.DrawingView
 import cl.catalina.cuaderno.ink.ToolDefaults
 import cl.catalina.cuaderno.ink.model.InkTool
 
-/** Pantalla del lienzo: la página y la barra de herramientas flotante. */
+/** Pantalla del editor: la página, la barra de herramientas flotante y la barra de páginas. */
 @Composable
-fun CanvasScreen(
+fun EditorScreen(
+    notebookId: Long,
+    onBack: () -> Unit,
     onOpenDiagnostics: () -> Unit,
-    vm: CanvasViewModel = viewModel(),
+    vm: EditorViewModel = viewModel(),
 ) {
+    LaunchedEffect(notebookId) { vm.open(notebookId) }
+    val close = {
+        vm.close()
+        onBack()
+    }
+    BackHandler(onBack = close)
+
     val page by vm.page.collectAsState()
     val tools by vm.tools.collectAsState()
+    val nb by vm.notebook.collectAsState()
     var showPanel by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var confirmDeletePage by remember { mutableStateOf(false) }
     var drawingView by remember { mutableStateOf<DrawingView?>(null) }
 
     Box(Modifier.fillMaxSize()) {
@@ -74,6 +96,7 @@ fun CanvasScreen(
                 view.eraserSelected = tools.eraserSelected
                 view.eraserMode = tools.eraserMode
                 view.eraserSizeDp = tools.eraserSizeDp
+                view.inputEnabled = page.loaded
                 view.setStrokes(page.strokes)
             },
             modifier = Modifier.fillMaxSize(),
@@ -99,6 +122,7 @@ fun CanvasScreen(
                 tools = tools,
                 canUndo = page.canUndo,
                 canRedo = page.canRedo,
+                onBack = close,
                 onUndo = vm::undo,
                 onRedo = vm::redo,
                 onToolClick = { tool ->
@@ -112,6 +136,10 @@ fun CanvasScreen(
                 onStyleClick = { showPanel = !showPanel },
                 onFavoriteClick = { vm.setColor(it) },
                 onFavoriteLongClick = { vm.pinFavorite(it) },
+                pageCount = nb.pageCount,
+                onAddPage = vm::addPageAfterCurrent,
+                onDuplicatePage = vm::duplicateCurrentPage,
+                onDeletePage = { confirmDeletePage = true },
                 onClearPage = { vm.clearPage() },
                 onFitPage = { drawingView?.resetZoom() },
                 onOpenSettings = { showSettings = true },
@@ -135,6 +163,19 @@ fun CanvasScreen(
                 )
             }
         }
+
+        PageBar(
+            title = nb.notebook?.name.orEmpty(),
+            pageIndex = nb.pageIndex,
+            pageCount = nb.pageCount,
+            onPrevious = vm::previousPage,
+            onNext = vm::nextPage,
+            onAddPage = vm::addPageAfterCurrent,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(bottom = 12.dp),
+        )
     }
 
     if (showSettings) {
@@ -145,6 +186,61 @@ fun CanvasScreen(
             onDismiss = { showSettings = false },
         )
     }
+    if (confirmDeletePage) {
+        AlertDialog(
+            onDismissRequest = { confirmDeletePage = false },
+            title = { Text("¿Eliminar esta página?") },
+            text = { Text("Se eliminará la página ${nb.pageIndex + 1} con todo su contenido.") },
+            confirmButton = {
+                TextButton(onClick = { vm.deleteCurrentPage(); confirmDeletePage = false }) { Text("Eliminar") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeletePage = false }) { Text("Cancelar") } },
+        )
+    }
+}
+
+/** Píldora inferior: nombre del cuaderno, página actual y navegación. */
+@Composable
+private fun PageBar(
+    title: String,
+    pageIndex: Int,
+    pageCount: Int,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onAddPage: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+            IconButton(onClick = onPrevious, enabled = pageIndex > 0) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Página anterior")
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 4.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 220.dp),
+                )
+                Text(
+                    if (pageCount == 0) "…" else "${pageIndex + 1} / $pageCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onNext, enabled = pageIndex < pageCount - 1) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Página siguiente")
+            }
+            VerticalDivider(Modifier.height(24.dp))
+            IconButton(onClick = onAddPage) { Icon(Icons.Filled.Add, "Agregar página") }
+        }
+    }
 }
 
 @Composable
@@ -152,6 +248,7 @@ private fun Toolbar(
     tools: ToolState,
     canUndo: Boolean,
     canRedo: Boolean,
+    onBack: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onToolClick: (InkTool) -> Unit,
@@ -159,6 +256,10 @@ private fun Toolbar(
     onStyleClick: () -> Unit,
     onFavoriteClick: (Int) -> Unit,
     onFavoriteLongClick: (Int) -> Unit,
+    pageCount: Int,
+    onAddPage: () -> Unit,
+    onDuplicatePage: () -> Unit,
+    onDeletePage: () -> Unit,
     onClearPage: () -> Unit,
     onFitPage: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -177,6 +278,8 @@ private fun Toolbar(
                 .padding(horizontal = 6.dp, vertical = 2.dp)
                 .height(52.dp),
         ) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver a la biblioteca") }
+            ToolbarDivider()
             IconButton(onClick = onUndo, enabled = canUndo) { Icon(ToolIcons.Undo, "Deshacer") }
             IconButton(onClick = onRedo, enabled = canRedo) { Icon(ToolIcons.Redo, "Rehacer") }
             ToolbarDivider()
@@ -245,8 +348,16 @@ private fun Toolbar(
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Agregar página después") }, onClick = { menuOpen = false; onAddPage() })
+                    DropdownMenuItem(text = { Text("Duplicar página") }, onClick = { menuOpen = false; onDuplicatePage() })
+                    DropdownMenuItem(
+                        text = { Text("Eliminar página") },
+                        enabled = pageCount > 1,
+                        onClick = { menuOpen = false; onDeletePage() },
+                    )
+                    DropdownMenuItem(text = { Text("Borrar contenido de la página") }, onClick = { menuOpen = false; onClearPage() })
+                    HorizontalDivider()
                     DropdownMenuItem(text = { Text("Ajustar página a la pantalla") }, onClick = { menuOpen = false; onFitPage() })
-                    DropdownMenuItem(text = { Text("Borrar página") }, onClick = { menuOpen = false; onClearPage() })
                     DropdownMenuItem(text = { Text("Ajustes") }, onClick = { menuOpen = false; onOpenSettings() })
                     DropdownMenuItem(
                         text = { Text("Diagnóstico del lápiz") },

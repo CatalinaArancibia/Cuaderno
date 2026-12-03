@@ -1,6 +1,7 @@
 package cl.catalina.cuaderno.ink.model
 
 import android.graphics.RectF
+import cl.catalina.cuaderno.data.Ids
 
 /**
  * Un punto de un trazo, en coordenadas de PÁGINA (ver [cl.catalina.cuaderno.ink.PageGeometry]),
@@ -42,6 +43,8 @@ data class StrokeStyle(
 class Stroke(
     val style: StrokeStyle,
     val points: List<StrokePoint>,
+    /** Id único y creciente (ver [Ids]); también define el orden de dibujo en la página. */
+    val id: Long = Ids.next(),
 ) {
     /** Rectángulo que contiene el trazo (útil luego para borrar y seleccionar rápido). */
     val bounds: RectF by lazy {

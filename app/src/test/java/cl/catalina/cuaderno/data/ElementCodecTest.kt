@@ -1,0 +1,34 @@
+package cl.catalina.cuaderno.data
+
+import cl.catalina.cuaderno.ink.model.InkTool
+import cl.catalina.cuaderno.ink.model.Stroke
+import cl.catalina.cuaderno.ink.model.StrokePoint
+import cl.catalina.cuaderno.ink.model.StrokeStyle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ElementCodecTest {
+
+    @Test
+    fun strokeSurvivesRoundTrip() {
+        val points = List(50) { i ->
+            StrokePoint(i * 1.5f, 100f - i, i / 50f, i * 7L, 0.3f, -1.2f)
+        }
+        val original = Stroke(StrokeStyle(InkTool.FOUNTAIN, 0xFF1A237E.toInt(), 3.5f, 33f), points)
+        val decoded = ElementCodec.decodeStroke(original.id, ElementCodec.encodeStroke(original))
+        assertEquals(original.id, decoded.id)
+        assertEquals(original.style, decoded.style)
+        assertEquals(original.points, decoded.points)
+    }
+
+    @Test
+    fun idsAreStrictlyIncreasing() {
+        var prev = Ids.next()
+        repeat(10_000) {
+            val n = Ids.next()
+            assertTrue(n > prev)
+            prev = n
+        }
+    }
+}

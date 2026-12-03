@@ -66,6 +66,9 @@ class DrawingView(context: Context) : View(context) {
     /** Diámetro del círculo del borrador en dp de pantalla. */
     var eraserSizeDp: Float = ToolDefaults.DEFAULT_ERASER_SIZE
 
+    /** false mientras la página se carga: se ignoran los toques para no perder trazos. */
+    var inputEnabled: Boolean = true
+
     fun resetZoom() {
         viewport.fit()
         rebuildCaches()
@@ -381,6 +384,7 @@ class DrawingView(context: Context) : View(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (!inputEnabled && mode == Mode.NONE) return true
         val palm = StylusInput.palmRejection
         val blocked = palm.fingersBlocked(ev.eventTime)
         tapDetector.onTouchEvent(ev, blocked)
