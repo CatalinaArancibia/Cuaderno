@@ -34,12 +34,7 @@ fun EraserOptionsPanel(
     onSizeChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.width(320.dp),
-        shape = RoundedCornerShape(20.dp),
-        tonalElevation = 3.dp,
-        shadowElevation = 8.dp,
-    ) {
+    GlassPanel("panel-borrador", modifier.width(320.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("Borrador", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(12.dp))

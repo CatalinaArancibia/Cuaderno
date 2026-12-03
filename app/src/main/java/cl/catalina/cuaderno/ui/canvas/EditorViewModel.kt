@@ -999,7 +999,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Fija el color actual (de la línea o de la tinta) en la casilla de favorito [slot]. */
     fun pinFavorite(slot: Int) = updateTools {
         val color = it.activeStyle.color
-        it.copy(favorites = it.favorites.toMutableList().also { list -> list[slot] = color })
+        val list = it.favorites.toMutableList().also { l -> l[slot] = color }
+        it.copy(favoritesByKey = it.favoritesByKey + (it.activeKey to list))
     }
 
     fun setNibAngle(deg: Float) = updateTools { it.copy(nibAngleDeg = deg.coerceIn(0f, 180f)) }
@@ -1025,6 +1026,18 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val rects = repo.highlightRects(pageId, q)
             if (currentPageId == pageId) _highlights.value = rects
         }
+    }
+
+    /** Búsqueda dentro de este cuaderno (escritura reconocida, textos y PDF), para el panel "Buscar". */
+    suspend fun searchHere(query: String): List<cl.catalina.cuaderno.search.SearchResult> {
+        val id = notebookId ?: return emptyList()
+        return repo.search(query).filter { it.notebookId == id }
+    }
+
+    /** Va a un resultado de "Buscar" y resalta la zona encontrada. */
+    fun openSearchResult(pageId: Long, query: String) {
+        val id = notebookId ?: return
+        open(id, pageId, query)
     }
 
     /** Se quita el resaltado (al tocar la página o cambiar de página). Es de un solo uso. */

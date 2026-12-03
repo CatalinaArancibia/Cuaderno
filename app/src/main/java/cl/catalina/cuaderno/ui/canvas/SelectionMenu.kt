@@ -78,11 +78,9 @@ fun SelectionMenu(
             rect.bottom + gap + size.height < maxH - margin -> rect.bottom + gap
             else -> margin
         }
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            tonalElevation = 3.dp,
-            shadowElevation = 8.dp,
-            modifier = Modifier
+        GlassPanel(
+            "menu-seleccion",
+            Modifier
                 .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
                 .onSizeChanged { size = it },
         ) {
@@ -101,7 +99,7 @@ fun SelectionMenu(
                     if (onOcr != null) TextButton(onClick = onOcr) { Text("Extraer texto") }
                     if (canPaste) TextButton(onClick = onPaste) { Text("Pegar") }
                     TextButton(onClick = onDelete) {
-                        Text("Eliminar", color = MaterialTheme.colorScheme.error)
+                        Text("Eliminar", color = cl.catalina.cuaderno.ui.theme.Cuaderno.colors.danger)
                     }
                 }
                 if (showColors) {
@@ -122,7 +120,7 @@ fun SelectionMenu(
 /** Botón "Pegar" pequeño, cuando el lazo está activo, no hay selección y hay algo copiado. */
 @Composable
 fun PasteChip(onPaste: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 3.dp, shadowElevation = 6.dp, modifier = modifier) {
+    GlassPanel("pegar", modifier) {
         TextButton(onClick = onPaste, modifier = Modifier.padding(horizontal = 4.dp)) { Text("Pegar") }
     }
 }

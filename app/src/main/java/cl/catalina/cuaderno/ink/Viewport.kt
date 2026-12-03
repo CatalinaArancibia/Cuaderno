@@ -26,7 +26,10 @@ class Viewport(private val density: Float) {
     var pageH = PageGeometry.HEIGHT
         private set
     private val side get() = 24f * density
-    private val top get() = 80f * density // espacio para la barra flotante
+    /** Espacio para la repisa de herramientas: arriba, o a la izquierda si está anclada ahí (px). */
+    var chromeTop = 96f * density
+    var chromeLeft = 0f
+    private val top get() = chromeTop
     private val values = FloatArray(9)
 
     /** Escala actual en px por punto de página. */
@@ -58,19 +61,26 @@ class Viewport(private val density: Float) {
     }
 
     /** Escala de "ajustar" que tendría una página de [w] × [h] puntos (para pre-renderizar). */
-    fun fitScaleFor(w: Float, h: Float): Float = min((viewW - 2 * side) / w, (viewH - top - side) / h)
+    fun fitScaleFor(w: Float, h: Float): Float = min((viewW - chromeLeft - 2 * side) / w, (viewH - top - side) / h)
 
     /** Dónde se ve (en pantalla) una página de [w] × [h] puntos con "ajustar" (para la vista previa al pasar página). */
     fun fitRectFor(w: Float, h: Float): android.graphics.RectF {
         val s = fitScaleFor(w, h)
-        val left = (viewW - w * s) / 2f
+        val left = chromeLeft + (viewW - chromeLeft - w * s) / 2f
         val ph = h * s
         val y0 = if (ph <= viewH - top - side) top + (viewH - top - side - ph) / 2f else top
         return android.graphics.RectF(left, y0, left + w * s, y0 + ph)
     }
 
+    /** Recalcula "ajustar" y los límites sin cambiar el zoom actual (cambió el espacio de la repisa). */
+    fun reclamp() {
+        updateFitScale()
+        clampPan()
+        pageToView.invert(viewToPage)
+    }
+
     fun fit() {
-        val left = (viewW - pageW * fitScale) / 2f
+        val left = chromeLeft + (viewW - chromeLeft - pageW * fitScale) / 2f
         pageToView.setScale(fitScale, fitScale)
         pageToView.postTranslate(left, top)
         clampPan()
@@ -97,8 +107,8 @@ class Viewport(private val density: Float) {
         val pageH = this.pageH * s
         var tx = values[Matrix.MTRANS_X]
         var ty = values[Matrix.MTRANS_Y]
-        tx = if (pageW <= viewW - 2 * side) (viewW - pageW) / 2f
-        else tx.coerceIn(viewW - side - pageW, side)
+        tx = if (pageW <= viewW - chromeLeft - 2 * side) chromeLeft + (viewW - chromeLeft - pageW) / 2f
+        else tx.coerceIn(viewW - side - pageW, chromeLeft + side)
         ty = if (pageH <= viewH - top - side) top + (viewH - top - side - pageH) / 2f
         else ty.coerceIn(viewH - side - pageH, top)
         values[Matrix.MTRANS_X] = tx

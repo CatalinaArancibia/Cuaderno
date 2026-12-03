@@ -225,6 +225,8 @@ class DrawingView(context: Context) : View(context) {
         onLinkTapped = null
         audioClock = null
         onMagnifierRect = null
+        glass.setRegions(emptyList())
+        glass.release()
         magnifierOn = false
         prevBmp = null
         nextBmp = null
@@ -516,6 +518,9 @@ class DrawingView(context: Context) : View(context) {
             a != MotionEvent.ACTION_HOVER_EXIT
         ) return@listener
         if (!PalmRejection.isStylusTool(ev.getToolType(0))) return@listener
+        // El lápiz está cerca: no se rehace el fondo de vidrio (podría estar por escribir).
+        penHovering = a != MotionEvent.ACTION_HOVER_EXIT
+        if (!penHovering) scheduleGlassRebuild()
         if (mode != Mode.NONE || visibility != VISIBLE) return@listener
         val show = a != MotionEvent.ACTION_HOVER_EXIT && wantsEraser(ev, 0) && eraserMode == EraserMode.CIRCLE
         if (show) {
@@ -554,6 +559,8 @@ class DrawingView(context: Context) : View(context) {
         ImageCache.listeners -= imageLoadedListener
         removeCallbacks(holdRunnable)
         removeCallbacks(rebuildRunnable)
+        removeCallbacks(glassRunnable)
+        glass.release()
         resetSwipe()
         super.onDetachedFromWindow()
     }
@@ -760,6 +767,72 @@ class DrawingView(context: Context) : View(context) {
     // ------------------------------------------------------------------ dibujo en pantalla
 
     override fun onDraw(canvas: Canvas) {
+        drawFrame(canvas)
+        // Fondo desenfocado bajo la repisa y los paneles de vidrio (no durante zoom/desplazamiento).
+        if (glass.hasRegions && mode != Mode.TRANSFORM && swipeOffset == 0f) glass.draw(canvas)
+        if (glassJustBuilt) glassJustBuilt = false else scheduleGlassRebuild()
+    }
+
+    // ------------------------------------------------------------------ vidrio de la interfaz
+
+    private var penHovering = false
+    private var glassJustBuilt = false
+    private val glass = GlassBackdrop {
+        glassJustBuilt = true
+        invalidate()
+    }
+    private val glassRunnable = Runnable { rebuildGlass() }
+
+    /**
+     * Zonas (en coordenadas de esta vista) donde Compose dibuja vidrio, con su radio de esquina.
+     * El lienzo dibuja ahí una versión desenfocada de sí mismo.
+     */
+    fun setGlassRegions(list: List<Pair<RectF, Float>>) {
+        glass.setRegions(list)
+        scheduleGlassRebuild()
+        invalidate()
+    }
+
+    /** Espacio reservado para la repisa (arriba o a la izquierda), en px. Vuelve a "ajustar". */
+    fun setChromeInsets(topPx: Float, leftPx: Float) {
+        if (viewport.chromeTop == topPx && viewport.chromeLeft == leftPx) return
+        val atFit = kotlin.math.abs(viewport.scale - viewport.fitScale) < viewport.fitScale * 0.01f
+        viewport.chromeTop = topPx
+        viewport.chromeLeft = leftPx
+        if (width <= 0) return
+        // Si la página estaba "ajustada", se vuelve a ajustar; con zoom, solo se reacomoda el borde.
+        if (atFit) resetZoom() else {
+            viewport.reclamp()
+            rebuildCaches()
+            reportSelectionRect()
+            invalidate()
+        }
+    }
+
+    private fun scheduleGlassRebuild() {
+        if (!glass.hasRegions) return
+        removeCallbacks(glassRunnable)
+        postDelayed(glassRunnable, GLASS_IDLE_MS)
+    }
+
+    private fun rebuildGlass() {
+        // Solo con todo quieto: sin trazos, gestos ni lápiz cerca.
+        if (mode != Mode.NONE || penHovering || activePointerId != NO_POINTER || swipeOffset != 0f) {
+            if (!penHovering) scheduleGlassRebuild()
+            return
+        }
+        glass.rebuild(width, height) { c ->
+            if (cachesStale) c.drawColor(deskColor)
+            else {
+                baseCache?.let { c.drawBitmap(it, 0f, 0f, glassSnapshotPaint) }
+                inkCache?.let { c.drawBitmap(it, 0f, 0f, glassSnapshotPaint) }
+            }
+        }
+    }
+
+    private val glassSnapshotPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    private fun drawFrame(canvas: Canvas) {
         if (swipeOffset != 0f) {
             // Deslizando para pasar de página: la hoja entera se corre junto con el dedo, y la
             // página vecina (su miniatura) aparece por el otro lado.
@@ -2283,6 +2356,8 @@ class DrawingView(context: Context) : View(context) {
         const val ROTATE_SNAP_DEG = 4f
         /** Tamaño mínimo (pt) al achicar una selección. */
         const val MIN_SELECTION_PT = 6f
+        /** El fondo de vidrio se rehace tras este tiempo sin cambios (ms). */
+        const val GLASS_IDLE_MS = 180L
         /** Audio: se resaltan los trazos hechos en esta ventana antes del momento que suena (ms). */
         const val AUDIO_WINDOW_MS = 1500L
         /** Lupa: ancho del recuadro (pt), margen, zona de avance (fracción) y salto de línea (fracción del alto). */

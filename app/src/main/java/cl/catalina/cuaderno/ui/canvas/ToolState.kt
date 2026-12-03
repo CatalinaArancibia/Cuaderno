@@ -19,8 +19,13 @@ data class ToolState(
     /** Última herramienta de tinta (se recuerda aunque esté elegido el borrador o la línea). */
     val currentTool: InkTool,
     val styles: Map<InkTool, ToolStyle>,
-    /** 5 colores favoritos fijos. */
-    val favorites: List<Int>,
+    /**
+     * 5 colores favoritos POR HERRAMIENTA (clave: nombre de la herramienta de tinta, "line" o
+     * "tape"). Las que no tienen favoritos propios usan los de [defaultFavoritesFor].
+     */
+    val favoritesByKey: Map<String, List<Int>>,
+    /** Favoritos comunes (los de antes del rediseño): base para las herramientas de tinta. */
+    val baseFavorites: List<Int>,
     val nibAngleDeg: Float,
     val smoothing: Int,
     val allowFingerDrawing: Boolean,
@@ -59,6 +64,26 @@ data class ToolState(
         }
 
     fun withStyle(tool: InkTool, style: ToolStyle) = copy(styles = styles + (tool to style))
+
+    /** Clave de favoritos de lo que está elegido. */
+    val activeKey: String
+        get() = when (selection) {
+            ToolSelection.LINE -> "line"
+            ToolSelection.TAPE -> "tape"
+            else -> currentTool.name
+        }
+
+    fun favoritesFor(key: String): List<Int> = favoritesByKey[key] ?: defaultFavoritesFor(key)
+
+    /** Los 5 favoritos de la herramienta elegida. */
+    val favorites: List<Int> get() = favoritesFor(activeKey)
+
+    private fun defaultFavoritesFor(key: String): List<Int> = when (key) {
+        InkTool.HIGHLIGHTER.name -> ToolDefaults.palette(InkTool.HIGHLIGHTER).take(ToolDefaults.FAVORITE_SLOTS)
+        "line" -> ToolDefaults.linePalette.take(ToolDefaults.FAVORITE_SLOTS)
+        "tape" -> ToolDefaults.tapePalette.take(ToolDefaults.FAVORITE_SLOTS)
+        else -> baseFavorites
+    }.let { list -> if (list.size >= ToolDefaults.FAVORITE_SLOTS) list else (list + baseFavorites).take(ToolDefaults.FAVORITE_SLOTS) }
 }
 
 /**
@@ -91,7 +116,11 @@ class ToolPreferences(context: Context) {
             selection = enumPref("selection", if (legacyEraser) ToolSelection.ERASER else ToolSelection.INK),
             currentTool = enumPref("currentTool", InkTool.BALLPOINT),
             styles = styles,
-            favorites = favorites,
+            baseFavorites = favorites,
+            favoritesByKey = (InkTool.entries.map { it.name } + listOf("line", "tape")).mapNotNull { key ->
+                prefs.getString("favorites.$key", null)?.split(',')?.mapNotNull { it.toLongOrNull()?.toInt() }
+                    ?.takeIf { it.size == ToolDefaults.FAVORITE_SLOTS }?.let { key to it }
+            }.toMap(),
             nibAngleDeg = prefs.getFloat("nibAngle", ToolDefaults.DEFAULT_NIB_ANGLE),
             smoothing = prefs.getInt("smoothing", 0),
             allowFingerDrawing = prefs.getBoolean("allowFinger", false),
@@ -125,7 +154,10 @@ class ToolPreferences(context: Context) {
                 putFloat("${tool.name}.width", style.width)
             }
             // Los colores se guardan como Long sin signo para que el texto sea legible.
-            putString("favorites", state.favorites.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() })
+            putString("favorites", state.baseFavorites.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() })
+            for ((key, list) in state.favoritesByKey) {
+                putString("favorites.$key", list.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() })
+            }
             putFloat("nibAngle", state.nibAngleDeg)
             putInt("smoothing", state.smoothing)
             putBoolean("allowFinger", state.allowFingerDrawing)

@@ -97,12 +97,7 @@ fun StyleOptionsPanel(
 ) {
     var showCustom by remember { mutableStateOf(false) }
 
-    Surface(
-        modifier = modifier.width(340.dp),
-        shape = RoundedCornerShape(20.dp),
-        tonalElevation = 3.dp,
-        shadowElevation = 8.dp,
-    ) {
+    GlassPanel("panel-estilo", modifier.width(340.dp)) {
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())

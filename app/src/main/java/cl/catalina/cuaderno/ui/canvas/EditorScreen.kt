@@ -48,6 +48,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import cl.catalina.cuaderno.ui.theme.GlassIconButton
+import cl.catalina.cuaderno.ui.theme.Sym
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -112,7 +117,7 @@ fun EditorScreen(
     var selectionRect by remember { mutableStateOf<RectF?>(null) }
     val recognition by vm.recognition.collectAsState()
     var editingTextId by remember { mutableStateOf<Long?>(null) }
-    var showPanel by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf(ShelfPanel.NONE) }
     var showSettings by remember { mutableStateOf(false) }
     var confirmDeletePage by remember { mutableStateOf(false) }
     var showPaper by remember { mutableStateOf(false) }
@@ -153,7 +158,9 @@ fun EditorScreen(
     var newTextAt by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     val context = LocalContext.current
 
+    val glassRegions = remember { GlassRegions() }
     Box(Modifier.fillMaxSize()) {
+      androidx.compose.runtime.CompositionLocalProvider(LocalGlassRegions provides glassRegions) {
         // El lienzo es una View nativa que vive DEBAJO de esta capa de Compose (ver MainActivity):
         // así recibe la entrada directamente de Android. Aquí solo se le pasan el estado y los callbacks.
         val view = LocalDrawingView.current
@@ -240,7 +247,7 @@ fun EditorScreen(
         }
 
         val rect = selectionRect
-        if (selectedIds.isNotEmpty() && rect != null && !showPanel) {
+        if (selectedIds.isNotEmpty() && rect != null && panel == ShelfPanel.NONE) {
             val selected = page.elements.filter { it.id in selectedIds }
             val single = selected.singleOrNull() as? TextElement
             SelectionMenu(
@@ -263,156 +270,243 @@ fun EditorScreen(
             )
         }
 
+        // ------------------------------------------------------------ repisa de herramientas
+        val shelfPrefs = remember { context.getSharedPreferences("interfaz", Context.MODE_PRIVATE) }
+        var shelfLeft by remember { mutableStateOf(shelfPrefs.getBoolean("repisaIzquierda", false)) }
+        var recents by remember {
+            mutableStateOf(
+                shelfPrefs.getString("recientes", null)?.split(',')
+                    ?.mapNotNull { n -> SecondaryTool.entries.firstOrNull { it.name == n } }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: listOf(SecondaryTool.LASSO, SecondaryTool.TEXT),
+            )
+        }
+        val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 960
+        val anchors = remember { androidx.compose.runtime.mutableStateMapOf<String, Rect>() }
+        val onAnchor: (String, Rect) -> Unit = { k, r -> if (anchors[k] != r) anchors[k] = r }
+        val shownRecents = if (compact) emptyList() else recents.take(2)
+        fun togglePanel(p: ShelfPanel) { panel = if (panel == p) ShelfPanel.NONE else p }
+        fun useSecondary(s: SecondaryTool) {
+            when (s) {
+                SecondaryTool.LASSO -> { panel = ShelfPanel.NONE; vm.selectLasso() }
+                SecondaryTool.TEXT -> { panel = ShelfPanel.NONE; vm.selectText() }
+                SecondaryTool.TAPE ->
+                    if (tools.selection == ToolSelection.TAPE) togglePanel(ShelfPanel.OPTIONS) else { panel = ShelfPanel.NONE; vm.selectTape() }
+                SecondaryTool.LASER -> { panel = ShelfPanel.NONE; vm.selectLaser() }
+                SecondaryTool.SHAPES -> {
+                    panel = ShelfPanel.NONE
+                    val on = !tools.shapesEnabled
+                    vm.setShapesEnabled(on)
+                    vm.showMessage(if (on) "Figuras perfectas: dibuja y mantén el lápiz quieto 0,5 s" else "Figuras perfectas desactivadas")
+                }
+                SecondaryTool.LINE ->
+                    if (tools.selection == ToolSelection.LINE) togglePanel(ShelfPanel.OPTIONS) else { panel = ShelfPanel.NONE; vm.selectLine() }
+                SecondaryTool.SEARCH -> togglePanel(ShelfPanel.SEARCH)
+                SecondaryTool.IMAGE -> {
+                    panel = ShelfPanel.NONE
+                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+                SecondaryTool.BEAUTIFY -> { panel = ShelfPanel.NONE; vm.setBeautify(!tools.beautify) }
+                SecondaryTool.MAGNIFIER -> { panel = ShelfPanel.NONE; magOn = !magOn }
+            }
+        }
+        // Dónde se abre el panel de opciones: junto a la herramienta activa.
+        val optionsAnchor = when (tools.selection) {
+            ToolSelection.LINE -> if (SecondaryTool.LINE in shownRecents) "LINE" else "tools"
+            ToolSelection.TAPE -> if (SecondaryTool.TAPE in shownRecents) "TAPE" else "tools"
+            ToolSelection.ERASER -> "ERASER"
+            else -> tools.currentTool.name
+        }
+
+        // Espacio que la página deja a la repisa (y su fondo desenfocado, dibujado por el lienzo).
+        val dens = androidx.compose.ui.platform.LocalDensity.current
+        val safeTop = WindowInsets.safeDrawing.getTop(dens)
+        val safeLeft = WindowInsets.safeDrawing.getLeft(dens, androidx.compose.ui.unit.LayoutDirection.Ltr)
+        val chromeTop = with(dens) {
+            if (barsHidden || shelfLeft) safeTop + 24.dp.toPx()
+            else safeTop + (ShelfDims.margin * 2 + ShelfDims.thickness + 4.dp).toPx()
+        }
+        val chromeLeft = with(dens) { if (!barsHidden && shelfLeft) safeLeft + (ShelfDims.margin + ShelfDims.thickness).toPx() else 0f }
+        SideEffect { view.setChromeInsets(chromeTop, chromeLeft) }
+        LaunchedEffect(view, glassRegions) {
+            androidx.compose.runtime.snapshotFlow { glassRegions.map.values.toList() }.collect { view.setGlassRegions(it) }
+        }
+
         // Capa transparente que cierra el panel al tocar fuera de él.
-        if (showPanel) {
+        if (panel != ShelfPanel.NONE) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) { detectTapGestures { showPanel = false } },
+                    .pointerInput(Unit) { detectTapGestures { panel = ShelfPanel.NONE } },
             )
         }
 
         FullScreenEffect(barsHidden)
+        val shelfAlign = if (shelfLeft) Alignment.CenterStart else Alignment.TopCenter
         if (barsHidden) {
-            Surface(
-                shape = CircleShape,
-                tonalElevation = 3.dp,
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(top = 8.dp, end = 12.dp),
-            ) {
-                IconButton(onClick = { barsHidden = false }) {
-                    Icon(androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown, "Mostrar la barra de herramientas")
-                }
-            }
-        }
-        if (!barsHidden) Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(top = 8.dp),
-        ) {
-            Toolbar(
-                onHide = { showPanel = false; barsHidden = true },
+            HiddenShelfPill(
+                vertical = shelfLeft,
+                regions = glassRegions,
+                onShow = { barsHidden = false },
+                modifier = Modifier.align(shelfAlign).windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        } else {
+            var menuOpen by remember { mutableStateOf(false) }
+            ToolShelf(
                 tools = tools,
+                vertical = shelfLeft,
+                compact = compact,
+                rulerOn = rulerOn,
+                magOn = magOn,
                 canUndo = page.canUndo,
                 canRedo = page.canRedo,
+                recents = shownRecents,
+                toolsPanelOpen = panel == ShelfPanel.TOOLS,
+                regions = glassRegions,
                 onBack = close,
                 onUndo = vm::undo,
                 onRedo = vm::redo,
-                onToolClick = { tool ->
-                    // Tocar la herramienta ya elegida abre/cierra su panel, como en GoodNotes.
-                    if (tools.selection == ToolSelection.INK && tool == tools.currentTool) showPanel = !showPanel
-                    else vm.selectTool(tool)
+                onShelfTool = { t ->
+                    when (t) {
+                        ShelfTool.RULER -> rulerOn = !rulerOn
+                        ShelfTool.ERASER ->
+                            if (tools.eraserSelected) togglePanel(ShelfPanel.OPTIONS) else { if (panel != ShelfPanel.OPTIONS) panel = ShelfPanel.NONE; vm.selectEraser() }
+                        else -> {
+                            val ink = t.inkTool()!!
+                            // Tocar la herramienta ya elegida abre/cierra su panel, como en GoodNotes.
+                            if (tools.selection == ToolSelection.INK && tools.currentTool == ink) togglePanel(ShelfPanel.OPTIONS)
+                            else { if (panel != ShelfPanel.OPTIONS) panel = ShelfPanel.NONE; vm.selectTool(ink) }
+                        }
+                    }
                 },
-                onLineClick = {
-                    if (tools.selection == ToolSelection.LINE) showPanel = !showPanel else vm.selectLine()
+                onSecondary = { useSecondary(it) },
+                onToolsPanel = { togglePanel(ShelfPanel.TOOLS) },
+                onFavorite = { if (selectedIds.isNotEmpty()) vm.recolorSelection(it) else vm.setColor(it) },
+                onPinFavorite = vm::pinFavorite,
+                onRainbow = { togglePanel(ShelfPanel.COLOR) },
+                onHide = { panel = ShelfPanel.NONE; barsHidden = true },
+                onAnchor = onAnchor,
+                moreMenu = {
+                    Box {
+                        GlassIconButton(Sym.moreVert, "Más opciones", { menuOpen = true })
+                        EditorMoreMenu(
+                            expanded = menuOpen,
+                            onDismiss = { menuOpen = false },
+                            pageCount = nb.pageCount,
+                            canPaste = clipboard.isNotEmpty(),
+                            verticalPaging = nb.notebook?.pageDirection == "VERTICAL",
+                            shelfLeft = shelfLeft,
+                            onToggleShelfSide = {
+                                panel = ShelfPanel.NONE
+                                shelfLeft = !shelfLeft
+                                shelfPrefs.edit().putBoolean("repisaIzquierda", shelfLeft).apply()
+                            },
+                            onOpenPages = { showPages = true },
+                            onBookmark = { showBookmark = true },
+                            onOutline = { showOutline = true },
+                            onAudio = { showAudio = true },
+                            onOcrPage = vm::ocrPage,
+                            onStickers = { showStickers = true },
+                            onTemplates = { showTemplates = true },
+                            onSaveTemplate = { nameFor = "plantilla" },
+                            onAddPage = vm::addPageAfterCurrent,
+                            onDuplicatePage = vm::duplicateCurrentPage,
+                            onDeletePage = { confirmDeletePage = true },
+                            onToggleTapes = vm::toggleAllTapes,
+                            onClearPage = { vm.clearPage() },
+                            onPaste = vm::paste,
+                            onPasteImage = {
+                                val uri = clipboardImage(context)
+                                if (uri == null) vm.showMessage("El portapapeles no tiene una imagen")
+                                else view.visiblePageCenter().let { c -> vm.insertImage(uri, c[0], c[1]) }
+                            },
+                            // En una página de PDF el fondo es el PDF: no hay tipo de hoja que elegir.
+                            onPaper = if (nb.pdf == null) ({ showPaper = true }) else null,
+                            onExportPng = vm::exportPagePng,
+                            onExportPdf = { showExportPdf = true },
+                            onToggleDirection = { vm.setVerticalPaging(nb.notebook?.pageDirection != "VERTICAL") },
+                            onFitPage = { view.resetZoom() },
+                            onOpenSettings = { showSettings = true },
+                            onOpenDiagnostics = onOpenDiagnostics,
+                        )
+                    }
                 },
-                onLassoClick = { showPanel = false; vm.selectLasso() },
-                onTextClick = { showPanel = false; vm.selectText() },
-                onTapeClick = {
-                    if (tools.selection == ToolSelection.TAPE) showPanel = !showPanel else { showPanel = false; vm.selectTape() }
-                },
-                onLaserClick = { showPanel = false; vm.selectLaser() },
-                rulerOn = rulerOn,
-                onRulerClick = { rulerOn = !rulerOn },
-                magOn = magOn,
-                onMagClick = { magOn = !magOn },
-                verticalPaging = nb.notebook?.pageDirection == "VERTICAL",
-                onToggleDirection = { vm.setVerticalPaging(nb.notebook?.pageDirection != "VERTICAL") },
-                onToggleTapes = vm::toggleAllTapes,
-                onImageClick = {
-                    showPanel = false
-                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                onBeautifyClick = { vm.setBeautify(!tools.beautify) },
-                onEraserClick = {
-                    if (tools.eraserSelected) showPanel = !showPanel else vm.selectEraser()
-                },
-                onStyleClick = { showPanel = !showPanel },
-                onFavoriteClick = { if (selectedIds.isNotEmpty()) vm.recolorSelection(it) else vm.setColor(it) },
-                onFavoriteLongClick = { vm.pinFavorite(it) },
-                pageCount = nb.pageCount,
-                onAddPage = vm::addPageAfterCurrent,
-                onDuplicatePage = vm::duplicateCurrentPage,
-                onDeletePage = { confirmDeletePage = true },
-                onClearPage = { vm.clearPage() },
-                onOpenPages = { showPages = true },
-                onBookmark = { showBookmark = true },
-                onOutline = { showOutline = true },
-                onStickers = { showStickers = true },
-                onSaveTemplate = { nameFor = "plantilla" },
-                onTemplates = { showTemplates = true },
-                onOcrPage = vm::ocrPage,
-                onAudio = { showAudio = true },
-                onExportPng = vm::exportPagePng,
-                onExportPdf = { showExportPdf = true },
-                canPaste = clipboard.isNotEmpty(),
-                onPaste = vm::paste,
-                onPasteImage = {
-                    val uri = clipboardImage(context)
-                    if (uri == null) vm.showMessage("El portapapeles no tiene una imagen")
-                    else view.visiblePageCenter().let { c -> vm.insertImage(uri, c[0], c[1]) }
-                },
-                // En una página de PDF el fondo es el PDF: no hay tipo de hoja que elegir.
-                onPaper = if (nb.pdf == null) ({ showPaper = true }) else null,
-                onFitPage = { view.resetZoom() },
-                onOpenSettings = { showSettings = true },
-                onOpenDiagnostics = onOpenDiagnostics,
+                modifier = Modifier
+                    .align(shelfAlign)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(ShelfDims.margin)
+                    .onGloballyPositioned { onAnchor("shelf", it.boundsInRoot()) },
             )
-            if (showPanel && tools.selection == ToolSelection.LINE) {
-                Spacer(Modifier.height(8.dp))
-                LineOptionsPanel(
-                    tools = tools,
-                    onWidthChange = vm::setWidth,
-                    onColorChange = vm::setColor,
-                    onPinFavorite = vm::pinFavorite,
-                    onStyleChange = vm::setLineStyle,
-                )
-            } else if (showPanel && tools.selection == ToolSelection.TAPE) {
-                Spacer(Modifier.height(8.dp))
-                StyleOptionsPanel(
-                    title = "Cinta adhesiva",
-                    preview = { m -> TapePreview(tools.tape, m) },
-                    style = tools.tape,
-                    widthRange = ToolDefaults.tapeWidthRange,
-                    palette = ToolDefaults.tapePalette,
-                    favorites = tools.favorites,
-                    onWidthChange = vm::setWidth,
-                    onColorChange = vm::setColor,
-                    onPinFavorite = vm::pinFavorite,
-                ) {
-                    Text(
-                        "Arrastra sobre lo que quieras tapar. Toca una tira (con el dedo o con esta herramienta) para verla u ocultarla.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(8.dp))
+        }
+
+        val shelfRect = anchors["shelf"]
+        if (!barsHidden) when (panel) {
+            ShelfPanel.TOOLS -> AnchoredPanel(anchors["tools"], shelfRect, shelfLeft, Modifier.fillMaxSize()) {
+                SecondaryToolsPanel(tools, magOn, glassRegions) { s ->
+                    if (s !in recents.take(2)) {
+                        recents = (listOf(s) + recents.filter { it != s }).take(2)
+                        shelfPrefs.edit().putString("recientes", recents.joinToString(",") { it.name }).apply()
+                    }
+                    panel = ShelfPanel.NONE
+                    useSecondary(s)
                 }
-            } else if (showPanel && tools.eraserSelected) {
-                Spacer(Modifier.height(8.dp))
-                EraserOptionsPanel(
-                    tools = tools,
-                    onModeChange = vm::setEraserMode,
-                    onSizeChange = vm::setEraserSize,
+            }
+            ShelfPanel.COLOR -> AnchoredPanel(anchors["colors"], shelfRect, shelfLeft, Modifier.fillMaxSize()) {
+                CustomColorPanel(tools.activeStyle.color, glassRegions, onColor = vm::setColor)
+            }
+            ShelfPanel.SEARCH -> AnchoredPanel(anchors["SEARCH"] ?: anchors["tools"], shelfRect, shelfLeft, Modifier.fillMaxSize()) {
+                NotebookSearchPanel(
+                    search = vm::searchHere,
+                    onOpen = { r, q -> panel = ShelfPanel.NONE; vm.openSearchResult(r.pageId, q) },
+                    onClose = { panel = ShelfPanel.NONE },
                 )
-            } else if (tools.selection == ToolSelection.SELECT) {
-                if (selectedIds.isEmpty() && clipboard.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
+            }
+            ShelfPanel.OPTIONS -> AnchoredPanel(anchors[optionsAnchor], shelfRect, shelfLeft, Modifier.fillMaxSize()) {
+                when {
+                    tools.selection == ToolSelection.LINE -> LineOptionsPanel(
+                        tools = tools,
+                        onWidthChange = vm::setWidth,
+                        onColorChange = vm::setColor,
+                        onPinFavorite = vm::pinFavorite,
+                        onStyleChange = vm::setLineStyle,
+                    )
+                    tools.selection == ToolSelection.TAPE -> StyleOptionsPanel(
+                        title = "Cinta adhesiva",
+                        preview = { m -> TapePreview(tools.tape, m) },
+                        style = tools.tape,
+                        widthRange = ToolDefaults.tapeWidthRange,
+                        palette = ToolDefaults.tapePalette,
+                        favorites = tools.favorites,
+                        onWidthChange = vm::setWidth,
+                        onColorChange = vm::setColor,
+                        onPinFavorite = vm::pinFavorite,
+                    ) {
+                        Text(
+                            "Arrastra sobre lo que quieras tapar. Toca una tira (con el dedo o con esta herramienta) para verla u ocultarla.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cl.catalina.cuaderno.ui.theme.Cuaderno.colors.inkMuted,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    tools.eraserSelected -> EraserOptionsPanel(
+                        tools = tools,
+                        onModeChange = vm::setEraserMode,
+                        onSizeChange = vm::setEraserSize,
+                    )
+                    tools.selection == ToolSelection.INK -> ToolOptionsPanel(
+                        tools = tools,
+                        onWidthChange = vm::setWidth,
+                        onColorChange = vm::setColor,
+                        onPinFavorite = vm::pinFavorite,
+                        onNibAngleChange = vm::setNibAngle,
+                    )
+                    else -> LaunchedEffect(Unit) { panel = ShelfPanel.NONE }
+                }
+            }
+            ShelfPanel.NONE -> if (tools.selection == ToolSelection.SELECT && selectedIds.isEmpty() && clipboard.isNotEmpty()) {
+                AnchoredPanel(anchors["LASSO"] ?: anchors["tools"], shelfRect, shelfLeft, Modifier.fillMaxSize()) {
                     PasteChip(onPaste = vm::paste)
                 }
-            } else if (showPanel) {
-                Spacer(Modifier.height(8.dp))
-                ToolOptionsPanel(
-                    tools = tools,
-                    onWidthChange = vm::setWidth,
-                    onColorChange = vm::setColor,
-                    onPinFavorite = vm::pinFavorite,
-                    onNibAngleChange = vm::setNibAngle,
-                )
             }
         }
 
@@ -491,6 +585,7 @@ fun EditorScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(bottom = 12.dp),
         )
+      }
     }
 
     if (showSettings) {
@@ -751,260 +846,6 @@ private fun PageBar(
     }
 }
 
-@Composable
-private fun Toolbar(
-    onHide: () -> Unit,
-    tools: ToolState,
-    canUndo: Boolean,
-    canRedo: Boolean,
-    onBack: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
-    onToolClick: (InkTool) -> Unit,
-    onLineClick: () -> Unit,
-    onLassoClick: () -> Unit,
-    onTextClick: () -> Unit,
-    onTapeClick: () -> Unit,
-    onLaserClick: () -> Unit,
-    rulerOn: Boolean,
-    onRulerClick: () -> Unit,
-    magOn: Boolean,
-    onMagClick: () -> Unit,
-    verticalPaging: Boolean,
-    onToggleDirection: () -> Unit,
-    onToggleTapes: () -> Unit,
-    onImageClick: () -> Unit,
-    onBeautifyClick: () -> Unit,
-    onEraserClick: () -> Unit,
-    onStyleClick: () -> Unit,
-    onFavoriteClick: (Int) -> Unit,
-    onFavoriteLongClick: (Int) -> Unit,
-    pageCount: Int,
-    onAddPage: () -> Unit,
-    onDuplicatePage: () -> Unit,
-    onDeletePage: () -> Unit,
-    onClearPage: () -> Unit,
-    onOpenPages: () -> Unit,
-    onBookmark: () -> Unit,
-    onOutline: () -> Unit,
-    onStickers: () -> Unit,
-    onSaveTemplate: () -> Unit,
-    onTemplates: () -> Unit,
-    onOcrPage: () -> Unit,
-    onAudio: () -> Unit,
-    onExportPng: () -> Unit,
-    onExportPdf: () -> Unit,
-    canPaste: Boolean,
-    onPaste: () -> Unit,
-    onPasteImage: () -> Unit,
-    onPaper: (() -> Unit)?,
-    onFitPage: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenDiagnostics: () -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    Surface(
-        shape = RoundedCornerShape(28.dp),
-        tonalElevation = 3.dp,
-        shadowElevation = 6.dp,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState()) // por si la pantalla es angosta
-                .padding(horizontal = 6.dp, vertical = 2.dp)
-                .height(52.dp),
-        ) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver a la biblioteca") }
-            IconButton(onClick = onHide) { Icon(Icons.Filled.KeyboardArrowUp, "Ocultar la barra (pantalla completa)") }
-            ToolbarDivider()
-            IconButton(onClick = onUndo, enabled = canUndo) { Icon(ToolIcons.Undo, "Deshacer") }
-            IconButton(onClick = onRedo, enabled = canRedo) { Icon(ToolIcons.Redo, "Rehacer") }
-            ToolbarDivider()
-
-            for (tool in InkTool.entries) {
-                val selected = tools.selection == ToolSelection.INK && tool == tools.currentTool
-                IconButton(
-                    onClick = { onToolClick(tool) },
-                    modifier = Modifier
-                        .padding(horizontal = 1.dp)
-                        .clip(CircleShape)
-                        .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
-                ) {
-                    Icon(
-                        ToolIcons.forTool(tool),
-                        contentDescription = ToolDefaults.displayName(tool),
-                        tint = Color(tools.styleOf(tool).color),
-                    )
-                }
-            }
-            IconButton(
-                onClick = onLineClick,
-                modifier = Modifier
-                    .padding(horizontal = 1.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (tools.selection == ToolSelection.LINE) MaterialTheme.colorScheme.secondaryContainer
-                        else Color.Transparent,
-                    ),
-            ) {
-                Icon(ToolIcons.Line, contentDescription = "Línea divisoria", tint = Color(tools.line.color))
-            }
-            IconButton(
-                onClick = onLassoClick,
-                modifier = Modifier
-                    .padding(horizontal = 1.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (tools.selection == ToolSelection.SELECT) MaterialTheme.colorScheme.secondaryContainer
-                        else Color.Transparent,
-                    ),
-            ) {
-                Icon(ToolIcons.Lasso, contentDescription = "Lazo de selección")
-            }
-            IconButton(
-                onClick = onTextClick,
-                modifier = Modifier
-                    .padding(horizontal = 1.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (tools.selection == ToolSelection.TEXT) MaterialTheme.colorScheme.secondaryContainer
-                        else Color.Transparent,
-                    ),
-            ) {
-                Icon(ToolIcons.Text, contentDescription = "Texto con teclado")
-            }
-            ToggleIcon(tools.selection == ToolSelection.TAPE, onTapeClick) {
-                Icon(ToolIcons.Tape, contentDescription = "Cinta adhesiva", tint = Color(tools.tape.color))
-            }
-            ToggleIcon(tools.selection == ToolSelection.LASER, onLaserClick) {
-                Icon(ToolIcons.Laser, contentDescription = "Puntero láser", tint = Color(0xFFE53935))
-            }
-            ToggleIcon(rulerOn, onRulerClick) { Icon(ToolIcons.Ruler, contentDescription = "Regla") }
-            ToggleIcon(magOn, onMagClick) { Icon(ToolIcons.Magnifier, contentDescription = "Lupa: escribir en grande") }
-            IconButton(onClick = onImageClick, modifier = Modifier.padding(horizontal = 1.dp)) {
-                Icon(ToolIcons.Image, contentDescription = "Insertar imagen")
-            }
-            // "Embellecer al escribir": convierte la escritura en texto al dejar de escribir 1,5 s.
-            IconButton(
-                onClick = onBeautifyClick,
-                modifier = Modifier
-                    .padding(horizontal = 1.dp)
-                    .clip(CircleShape)
-                    .background(if (tools.beautify) MaterialTheme.colorScheme.tertiaryContainer else Color.Transparent),
-            ) {
-                Text(
-                    "Aa",
-                    fontFamily = fontFamilyOf(tools.textFont),
-                    fontSize = 20.sp,
-                    color = if (tools.beautify) MaterialTheme.colorScheme.onTertiaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(
-                onClick = onEraserClick,
-                modifier = Modifier
-                    .padding(horizontal = 1.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (tools.eraserSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
-                    ),
-            ) {
-                Icon(ToolIcons.Eraser, contentDescription = "Borrador")
-            }
-            ToolbarDivider()
-
-            // Color y grosor actuales: abre el panel.
-            val current = tools.activeStyle
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .pointerInput(Unit) { detectTapGestures { onStyleClick() } },
-                contentAlignment = Alignment.Center,
-            ) {
-                val range = when (tools.selection) {
-                    ToolSelection.LINE -> ToolDefaults.lineWidthRange
-                    ToolSelection.TAPE -> ToolDefaults.tapeWidthRange
-                    else -> ToolDefaults.widthRange(tools.currentTool)
-                }
-                val frac = (current.width - range.start) / (range.endInclusive - range.start)
-                Box(
-                    Modifier
-                        .size((10 + 20 * frac).dp)
-                        .clip(CircleShape)
-                        .background(Color(current.color)),
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-            for ((slot, c) in tools.favorites.withIndex()) {
-                Box(Modifier.padding(horizontal = 3.dp)) {
-                    ColorSwatch(
-                        color = c,
-                        selected = c == current.color,
-                        onClick = { onFavoriteClick(c) },
-                        onLongClick = { onFavoriteLongClick(slot) },
-                        size = 28.dp,
-                    )
-                }
-            }
-            ToolbarDivider()
-
-            Box {
-                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(text = { Text("Miniaturas de las páginas") }, onClick = { menuOpen = false; onOpenPages() })
-                    DropdownMenuItem(text = { Text("Marcador…") }, onClick = { menuOpen = false; onBookmark() })
-                    DropdownMenuItem(text = { Text("Esquema del cuaderno") }, onClick = { menuOpen = false; onOutline() })
-                    DropdownMenuItem(text = { Text("Grabación de audio") }, onClick = { menuOpen = false; onAudio() })
-                    DropdownMenuItem(text = { Text("Extraer texto de la página (PDF e imágenes)") }, onClick = { menuOpen = false; onOcrPage() })
-                    DropdownMenuItem(text = { Text("Stickers…") }, onClick = { menuOpen = false; onStickers() })
-                    DropdownMenuItem(text = { Text("Nueva página desde plantilla…") }, onClick = { menuOpen = false; onTemplates() })
-                    DropdownMenuItem(text = { Text("Guardar página como plantilla…") }, onClick = { menuOpen = false; onSaveTemplate() })
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text("Agregar página después") }, onClick = { menuOpen = false; onAddPage() })
-                    DropdownMenuItem(text = { Text("Duplicar página") }, onClick = { menuOpen = false; onDuplicatePage() })
-                    DropdownMenuItem(
-                        text = { Text("Eliminar página") },
-                        enabled = pageCount > 1,
-                        onClick = { menuOpen = false; onDeletePage() },
-                    )
-                    DropdownMenuItem(text = { Text("Mostrar / ocultar todas las cintas") }, onClick = { menuOpen = false; onToggleTapes() })
-                    DropdownMenuItem(text = { Text("Borrar contenido de la página") }, onClick = { menuOpen = false; onClearPage() })
-                    DropdownMenuItem(
-                        text = { Text("Pegar") },
-                        enabled = canPaste,
-                        onClick = { menuOpen = false; onPaste() },
-                    )
-                    DropdownMenuItem(text = { Text("Pegar imagen del portapapeles") }, onClick = { menuOpen = false; onPasteImage() })
-                    if (onPaper != null) {
-                        DropdownMenuItem(text = { Text("Tipo de hoja…") }, onClick = { menuOpen = false; onPaper() })
-                    }
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text("Exportar página a PNG") }, onClick = { menuOpen = false; onExportPng() })
-                    DropdownMenuItem(text = { Text("Exportar a PDF…") }, onClick = { menuOpen = false; onExportPdf() })
-                    DropdownMenuItem(
-                        text = { Text(if (verticalPaging) "Pasar páginas hacia el lado" else "Pasar páginas hacia arriba") },
-                        onClick = { menuOpen = false; onToggleDirection() },
-                    )
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text("Ajustar página a la pantalla") }, onClick = { menuOpen = false; onFitPage() })
-                    DropdownMenuItem(text = { Text("Ajustes") }, onClick = { menuOpen = false; onOpenSettings() })
-                    DropdownMenuItem(
-                        text = { Text("Diagnóstico del lápiz") },
-                        onClick = { menuOpen = false; onOpenDiagnostics() },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolbarDivider() {
-    VerticalDivider(Modifier.height(28.dp).padding(horizontal = 4.dp))
-}
-
 /** Tamaño de letra (pt) con que empieza un texto escrito con el teclado. */
 private const val NEW_TEXT_SIZE = 18f
 
@@ -1039,18 +880,6 @@ private fun FullScreenEffect(hidden: Boolean) {
         }
         onDispose { controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
     }
-}
-
-/** Botón de la barra que se ve "encendido" cuando su herramienta está elegida. */
-@Composable
-private fun ToggleIcon(on: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .padding(horizontal = 1.dp)
-            .clip(CircleShape)
-            .background(if (on) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent),
-    ) { content() }
 }
 
 /** Vista previa de la cinta en el panel. */
