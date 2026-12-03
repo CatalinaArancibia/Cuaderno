@@ -114,6 +114,7 @@ fun EditorScreen(
             view.onElementsErased = vm::eraseElements
             view.onUndoGesture = vm::undo
             view.onRedoGesture = vm::redo
+            view.onSwipePage = { if (it > 0) vm.nextPage() else vm.previousPage() }
             view.onSelectionChanged = vm::setSelection
             view.onSelectionTransformed = vm::replaceElements
             view.onSelectionRect = { selectionRect = it }
@@ -145,6 +146,9 @@ fun EditorScreen(
             view.setElements(page.elements)
             view.setSelection(selectedIds)
             view.setHighlights(highlights)
+            view.hasPrevPage = nb.pageIndex > 0
+            view.hasNextPage = nb.pageIndex < nb.pageCount - 1
+            view.setPageId(page.pageId)
         }
 
         val rect = selectionRect

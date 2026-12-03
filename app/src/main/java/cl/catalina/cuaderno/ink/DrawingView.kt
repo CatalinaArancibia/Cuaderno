@@ -1,5 +1,8 @@
 package cl.catalina.cuaderno.ink
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -86,6 +89,11 @@ class DrawingView(context: Context) : View(context) {
     var onHighlightsDismissed: (() -> Unit)? = null
     var onUndoGesture: (() -> Unit)? = null
     var onRedoGesture: (() -> Unit)? = null
+    /** Se deslizó un dedo para pasar de página: +1 = siguiente, -1 = anterior. */
+    var onSwipePage: ((Int) -> Unit)? = null
+    /** ¿Hay página anterior / siguiente? (al deslizar hacia donde no hay, la hoja "resiste"). */
+    var hasPrevPage = false
+    var hasNextPage = false
 
     var selection: ToolSelection = ToolSelection.INK
     var currentStyle: StrokeStyle = StrokeStyle(InkTool.BALLPOINT, Color.BLACK, 1.4f)
@@ -115,6 +123,7 @@ class DrawingView(context: Context) : View(context) {
         onHighlightsDismissed = null
         onUndoGesture = null
         onRedoGesture = null
+        onSwipePage = null
         // El lienzo sigue vivo en la biblioteca: se suelta el PDF para no ocupar memoria.
         pdfRef = null
         pdfFull = null
@@ -371,6 +380,23 @@ class DrawingView(context: Context) : View(context) {
     private var pinchPrevSpan = 0f
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
+    // Pasar página deslizando un dedo (ver startSwipe). La hoja sigue al dedo mientras se arrastra.
+    private var swipeId = NO_POINTER
+    private var swipeStartX = 0f
+    private var swipeStartY = 0f
+    private var swipeStartTime = 0L
+    private var swiping = false
+    /** Desplazamiento horizontal (px) con que se dibuja la hoja durante el deslizamiento. */
+    private var swipeOffset = 0f
+    private var swipeAnimator: ValueAnimator? = null
+    /** Se pidió cambiar de página y se espera que llegue la nueva (la hoja vieja ya salió). */
+    private var awaitingPageSwap = false
+    private var swipeDir = 0
+    private var shownPageId: Long? = null
+    /** Toques más grandes que esto (diámetro) se consideran palma y no pasan la página. */
+    private val palmMajorPx = PALM_MAJOR_MM * resources.displayMetrics.xdpi / 25.4f
+    private val swipeTimeoutRunnable = Runnable { if (awaitingPageSwap) resetSwipe() }
+
     private val tapDetector = MultiFingerTapDetector(slopPx = touchSlop * 1.5f) { fingers ->
         if (fingers == 2) onUndoGesture?.invoke() else onRedoGesture?.invoke()
     }
@@ -412,6 +438,7 @@ class DrawingView(context: Context) : View(context) {
         StylusInput.removeListener(hoverListener)
         removeCallbacks(holdRunnable)
         removeCallbacks(rebuildRunnable)
+        resetSwipe()
         super.onDetachedFromWindow()
     }
 
@@ -609,6 +636,19 @@ class DrawingView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         InputLog.onCanvasDraw() // medición de "latencia del primer punto" (solo anota un número)
+        if (swipeOffset != 0f) {
+            // Deslizando para pasar de página: la hoja entera se corre junto con el dedo.
+            canvas.drawColor(deskColor)
+            canvas.save()
+            canvas.translate(swipeOffset, 0f)
+            drawContent(canvas)
+            canvas.restore()
+        } else {
+            drawContent(canvas)
+        }
+    }
+
+    private fun drawContent(canvas: Canvas) {
         if (mode == Mode.TRANSFORM) {
             drawDuringTransform(canvas)
             return
@@ -991,8 +1031,9 @@ class DrawingView(context: Context) : View(context) {
                     }
                 }
                 Mode.TRANSFORM -> if (blocked) endTransform() else updatePinch(ev)
-                Mode.NONE -> if (pinchCandidate) {
-                    if (blocked) pinchCandidate = false else maybeStartTransform(ev)
+                Mode.NONE -> when {
+                    pinchCandidate -> if (blocked) pinchCandidate = false else maybeStartTransform(ev)
+                    swipeId != NO_POINTER -> if (blocked || ev.pointerCount > 1) cancelSwipe() else updateSwipe(ev)
                 }
             }
 
@@ -1016,6 +1057,7 @@ class DrawingView(context: Context) : View(context) {
                             finishActive()
                         }
                     }
+                    id == swipeId -> finishSwipe(ev, idx)
                     id == pinchId1 || id == pinchId2 -> {
                         if (mode == Mode.TRANSFORM) endTransform()
                         pinchCandidate = false
@@ -1032,6 +1074,7 @@ class DrawingView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                cancelSwipe()
                 cancelActive()
                 if (mode == Mode.TRANSFORM) endTransform()
                 pinchCandidate = false
@@ -1048,6 +1091,7 @@ class DrawingView(context: Context) : View(context) {
         val fingers = fingerIndices(ev)
         if (fingers.size >= 2) {
             // Un segundo dedo convierte el gesto en pellizco: se descarta lo que hacía el primero.
+            cancelSwipe()
             if (isDrawingMode() && !activeIsStylus) cancelActive()
             if (mode == Mode.NONE && !blocked) {
                 pinchCandidate = true
@@ -1058,8 +1102,134 @@ class DrawingView(context: Context) : View(context) {
             }
         } else if (mode == Mode.NONE && palm.allowFingerDrawing && ev.pointerCount == 1) {
             beginPointer(ev, idx, isStylus = false)
+        } else if (mode == Mode.NONE && ev.pointerCount == 1) {
+            // Un solo dedo (sin "dibujar con el dedo"): puede ser un deslizamiento para pasar de página.
+            startSwipe(ev, idx)
         }
-        // Un solo dedo sin "dibujar con el dedo" no hace nada (solo gestos de dos dedos).
+    }
+
+    // ------------------------------------------------------------------ pasar página deslizando
+
+    /**
+     * Empieza a seguir un dedo que podría pasar la página. Para no confundirlo con la palma:
+     * solo con un único toque en pantalla, que no sea del tamaño de una palma, sin zoom, y
+     * (lo revisa onFingerDown antes) con el lápiz lejos.
+     */
+    private fun startSwipe(ev: MotionEvent, idx: Int) {
+        if (onSwipePage == null || awaitingPageSwap) return
+        if (viewport.scale > viewport.fitScale * 1.05f) return // con zoom no se pasa de página
+        if (isPalmSized(ev, idx)) return
+        swipeAnimator?.cancel()
+        swipeId = ev.getPointerId(idx)
+        swipeStartX = ev.getX(idx)
+        swipeStartY = ev.getY(idx)
+        swipeStartTime = ev.eventTime
+        swiping = false
+    }
+
+    private fun isPalmSized(ev: MotionEvent, idx: Int): Boolean {
+        val major = ev.getTouchMajor(idx)
+        return major > 0f && major >= palmMajorPx
+    }
+
+    private fun updateSwipe(ev: MotionEvent) {
+        val idx = ev.findPointerIndex(swipeId)
+        if (idx < 0) { cancelSwipe(); return }
+        if (isPalmSized(ev, idx)) { cancelSwipe(); return }
+        val dx = ev.getX(idx) - swipeStartX
+        val dy = ev.getY(idx) - swipeStartY
+        if (!swiping) {
+            val slop = touchSlop * 2f
+            when {
+                // Movimiento vertical: no es un pase de página.
+                abs(dy) > slop && abs(dy) > abs(dx) -> { cancelSwipe(); return }
+                abs(dx) > slop && abs(dx) > 2f * abs(dy) -> swiping = true
+                else -> return
+            }
+        }
+        // Hacia donde no hay página, la hoja se mueve poco ("resiste").
+        val available = if (dx < 0f) hasNextPage else hasPrevPage
+        swipeOffset = if (available) dx else dx * EDGE_RESISTANCE
+        invalidate()
+    }
+
+    private fun finishSwipe(ev: MotionEvent, idx: Int) {
+        val wasSwiping = swiping
+        swipeId = NO_POINTER
+        swiping = false
+        if (!wasSwiping) return
+        val dx = ev.getX(idx) - swipeStartX
+        val dt = (ev.eventTime - swipeStartTime).coerceAtLeast(1L)
+        val dir = if (dx < 0f) 1 else -1
+        val available = if (dir > 0) hasNextPage else hasPrevPage
+        // Pasa si se arrastró un buen trecho, o si fue un gesto rápido ("fling").
+        val far = abs(dx) > width * SWIPE_DISTANCE_FRACTION
+        val fast = abs(dx) > SWIPE_MIN_FLING_DP * density && abs(dx) / dt > SWIPE_MIN_VELOCITY_DP_MS * density
+        if (available && (far || fast)) {
+            swipeDir = dir
+            animateSwipe(to = -dir * width.toFloat(), duration = 160L) {
+                awaitingPageSwap = true
+                postDelayed(swipeTimeoutRunnable, 800L) // por si la página nueva no llegara
+                onSwipePage?.invoke(dir)
+            }
+        } else {
+            animateSwipe(to = 0f, duration = 180L)
+        }
+    }
+
+    /** Anula un deslizamiento en curso y devuelve la hoja a su lugar. */
+    private fun cancelSwipe() {
+        if (swipeId == NO_POINTER && swipeOffset == 0f) return
+        swipeId = NO_POINTER
+        swiping = false
+        if (!awaitingPageSwap && swipeOffset != 0f) animateSwipe(to = 0f, duration = 180L)
+    }
+
+    /** Deja la hoja en su lugar al instante (p. ej., si el lápiz toca durante la animación). */
+    private fun resetSwipe() {
+        swipeAnimator?.cancel()
+        swipeAnimator = null
+        removeCallbacks(swipeTimeoutRunnable)
+        awaitingPageSwap = false
+        swipeId = NO_POINTER
+        swiping = false
+        if (swipeOffset != 0f) {
+            swipeOffset = 0f
+            invalidate()
+        }
+    }
+
+    private fun animateSwipe(to: Float, duration: Long, onEnd: (() -> Unit)? = null) {
+        swipeAnimator?.cancel()
+        swipeAnimator = ValueAnimator.ofFloat(swipeOffset, to).apply {
+            this.duration = duration
+            addUpdateListener {
+                swipeOffset = it.animatedValue as Float
+                invalidate()
+            }
+            if (onEnd != null) {
+                addListener(object : AnimatorListenerAdapter() {
+                    private var canceled = false
+                    override fun onAnimationCancel(animation: Animator) { canceled = true }
+                    override fun onAnimationEnd(animation: Animator) { if (!canceled) onEnd() }
+                })
+            }
+            start()
+        }
+    }
+
+    /**
+     * El editor avisa qué página se muestra. Si se estaba esperando la página nueva tras deslizar,
+     * esta entra desde el lado contrario.
+     */
+    fun setPageId(id: Long?) {
+        if (id == shownPageId) return
+        shownPageId = id
+        if (!awaitingPageSwap) return
+        awaitingPageSwap = false
+        removeCallbacks(swipeTimeoutRunnable)
+        swipeOffset = swipeDir * width * 0.25f
+        animateSwipe(to = 0f, duration = 150L)
     }
 
     private fun fingerIndices(ev: MotionEvent): List<Int> {
@@ -1160,6 +1330,7 @@ class DrawingView(context: Context) : View(context) {
     }
 
     private fun abortFingerGestures() {
+        resetSwipe() // el lápiz siempre gana: la hoja vuelve a su lugar de inmediato
         if (isDrawingMode() && !activeIsStylus) cancelActive()
         // El zoom se corta sin regenerar las cachés aquí (eso demoraría el inicio del trazo).
         if (mode == Mode.TRANSFORM) endTransform(deferRebuild = true)
@@ -1440,6 +1611,14 @@ class DrawingView(context: Context) : View(context) {
     private companion object {
         const val NO_POINTER = -1
         const val FINGER_PRESSURE = 0.5f
+        /** Pasar página: fracción del ancho a arrastrar, o gesto rápido de al menos N dp a M dp/ms. */
+        const val SWIPE_DISTANCE_FRACTION = 0.3f
+        const val SWIPE_MIN_FLING_DP = 48f
+        const val SWIPE_MIN_VELOCITY_DP_MS = 0.8f
+        /** Cuánto se mueve la hoja (fracción del dedo) hacia donde no hay más páginas. */
+        const val EDGE_RESISTANCE = 0.25f
+        /** Diámetro de toque (mm) desde el que se considera palma. */
+        const val PALM_MAJOR_MM = 20f
         /** Tiempo quieto al final del trazo para convertirlo en figura perfecta. */
         const val HOLD_MS = 500L
         /** "Quieto" = no salir de este radio (dp) mientras se cuenta el tiempo. */
