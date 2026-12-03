@@ -1,47 +1,63 @@
 package cl.catalina.cuaderno
 
 import android.os.Bundle
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import cl.catalina.cuaderno.input.PalmRejection
+import cl.catalina.cuaderno.input.StylusInput
+import cl.catalina.cuaderno.ui.canvas.CanvasScreen
+import cl.catalina.cuaderno.ui.diagnostics.DiagnosticsScreen
 import cl.catalina.cuaderno.ui.theme.CuadernoTheme
 
+/**
+ * Única Activity de la app. Además de mostrar la UI de Compose, intercepta todos los eventos
+ * táctiles y de hover de la ventana y los pasa a [StylusInput] antes que nadie.
+ */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             CuadernoTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    Greeting(
-                        name = "Android",
-                        modifier = Modifier.padding(innerPadding)
-                    )
-                }
+                CuadernoApp()
             }
         }
     }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        StylusInput.dispatch(ev)
+        val action = ev.actionMasked
+        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) &&
+            PalmRejection.isStylusTool(ev.getToolType(ev.actionIndex))
+        ) {
+            // Entrega los eventos del lápiz apenas llegan, sin esperar al siguiente cuadro:
+            // reduce la latencia y aumenta las muestras por segundo.
+            window.decorView.requestUnbufferedDispatch(ev)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    // Por aquí llegan los eventos de hover (lápiz cerca sin tocar) y otros no táctiles.
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        StylusInput.dispatch(ev)
+        return super.dispatchGenericMotionEvent(ev)
+    }
 }
 
+/** Navegación mínima de la Fase 1: lienzo ↔ diagnóstico. */
 @Composable
-fun Greeting(name: String, modifier: Modifier = Modifier) {
-    Text(
-        text = "Hello $name!",
-        modifier = modifier
-    )
-}
-
-@Preview(showBackground = true)
-@Composable
-fun GreetingPreview() {
-    CuadernoTheme {
-        Greeting("Android")
+fun CuadernoApp() {
+    var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    if (showDiagnostics) {
+        DiagnosticsScreen(onBack = { showDiagnostics = false })
+    } else {
+        CanvasScreen(onOpenDiagnostics = { showDiagnostics = true })
     }
 }

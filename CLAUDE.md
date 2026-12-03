@@ -126,5 +126,6 @@ Categoría (ej. "Semestre 7", "Personal") → Cuaderno (nombre, portada, tipo de
 - Mantén actualizada en este mismo archivo una sección "Estado" con las fases terminadas y las pendientes.
 
 ## Estado
-- Fases terminadas: ninguna
-- Siguiente: explicar la elección del motor de dibujo y hacer la Fase 1
+- Motor de dibujo: propio sobre Canvas con caché en Bitmap (androidx.ink 1.1 sigue en alpha y sus pinceles personalizados son experimentales). Coordenadas de página en puntos (A4 = 595 × 842).
+- Fases terminadas: 1 (Gradle + lienzo con bolígrafo + diagnóstico + rechazo de palma)
+- Siguiente: Fase 2 (4 herramientas, colores, favoritos, grosor, deshacer/rehacer), cuando Catalina pruebe la Fase 1 y diga "siguiente fase"
