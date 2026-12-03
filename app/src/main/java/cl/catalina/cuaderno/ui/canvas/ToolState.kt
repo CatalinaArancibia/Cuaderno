@@ -1,0 +1,78 @@
+package cl.catalina.cuaderno.ui.canvas
+
+import android.content.Context
+import cl.catalina.cuaderno.ink.ToolDefaults
+import cl.catalina.cuaderno.ink.model.InkTool
+import cl.catalina.cuaderno.ink.model.StrokeStyle
+
+/** Color y grosor recordados de una herramienta. */
+data class ToolStyle(val color: Int, val width: Float)
+
+/** Toda la configuración de herramientas y ajustes de escritura. */
+data class ToolState(
+    val currentTool: InkTool,
+    val styles: Map<InkTool, ToolStyle>,
+    /** 5 colores favoritos fijos. */
+    val favorites: List<Int>,
+    val nibAngleDeg: Float,
+    val smoothing: Int,
+    val allowFingerDrawing: Boolean,
+) {
+    fun styleOf(tool: InkTool): ToolStyle = styles.getValue(tool)
+
+    /** Estilo con el que se dibuja ahora mismo. */
+    val currentStrokeStyle: StrokeStyle
+        get() = styleOf(currentTool).let { StrokeStyle(currentTool, it.color, it.width, nibAngleDeg) }
+
+    fun withStyle(tool: InkTool, style: ToolStyle) = copy(styles = styles + (tool to style))
+}
+
+/**
+ * Guarda la configuración de herramientas en SharedPreferences (almacenamiento clave-valor que
+ * viene con Android), para que cada herramienta recuerde su color y grosor al cerrar la app.
+ * Los cuadernos irán en Room (Fase 4); esto es solo configuración.
+ */
+class ToolPreferences(context: Context) {
+
+    private val prefs = context.getSharedPreferences("herramientas", Context.MODE_PRIVATE)
+
+    fun load(): ToolState {
+        val styles = InkTool.entries.associateWith { tool ->
+            ToolStyle(
+                color = prefs.getInt("${tool.name}.color", ToolDefaults.defaultColor(tool)),
+                width = prefs.getFloat("${tool.name}.width", ToolDefaults.defaultWidth(tool))
+                    .coerceIn(ToolDefaults.widthRange(tool)),
+            )
+        }
+        val favorites = prefs.getString("favorites", null)
+            ?.split(',')
+            ?.mapNotNull { it.toLongOrNull()?.toInt() }
+            ?.takeIf { it.size == ToolDefaults.FAVORITE_SLOTS }
+            ?: ToolDefaults.defaultFavorites
+        return ToolState(
+            currentTool = prefs.getString("currentTool", null)
+                ?.let { name -> InkTool.entries.firstOrNull { it.name == name } }
+                ?: InkTool.BALLPOINT,
+            styles = styles,
+            favorites = favorites,
+            nibAngleDeg = prefs.getFloat("nibAngle", ToolDefaults.DEFAULT_NIB_ANGLE),
+            smoothing = prefs.getInt("smoothing", 0),
+            allowFingerDrawing = prefs.getBoolean("allowFinger", false),
+        )
+    }
+
+    fun save(state: ToolState) {
+        prefs.edit().apply {
+            putString("currentTool", state.currentTool.name)
+            for ((tool, style) in state.styles) {
+                putInt("${tool.name}.color", style.color)
+                putFloat("${tool.name}.width", style.width)
+            }
+            // Los colores se guardan como Long sin signo para que el texto sea legible.
+            putString("favorites", state.favorites.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() })
+            putFloat("nibAngle", state.nibAngleDeg)
+            putInt("smoothing", state.smoothing)
+            putBoolean("allowFinger", state.allowFingerDrawing)
+        }.apply() // apply() escribe en segundo plano, sin bloquear la UI
+    }
+}

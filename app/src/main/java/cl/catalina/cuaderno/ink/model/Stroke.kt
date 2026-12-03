@@ -20,8 +20,19 @@ data class StrokePoint(
     val orientation: Float,
 )
 
-/** Herramientas de escritura. En la Fase 2 se agregan pluma, lápiz y destacador. */
-enum class InkTool { BALLPOINT }
+/** Herramientas de escritura. */
+enum class InkTool { BALLPOINT, FOUNTAIN, PENCIL, HIGHLIGHTER }
+
+/**
+ * Cómo se ve un trazo: herramienta, color, grosor base (en puntos de página) y, para la pluma,
+ * el ángulo de la punta biselada en grados (0° = horizontal, 90° = vertical).
+ */
+data class StrokeStyle(
+    val tool: InkTool,
+    val color: Int,
+    val width: Float,
+    val nibAngleDeg: Float = 40f,
+)
 
 /**
  * Un trazo terminado. Es inmutable: deshacer, borrar o mover crean listas nuevas.
@@ -29,17 +40,14 @@ enum class InkTool { BALLPOINT }
  * lo que es instantáneo aunque el trazo tenga miles de puntos.
  */
 class Stroke(
-    val tool: InkTool,
-    val color: Int,
-    /** Grosor base en unidades de página (puntos tipográficos). */
-    val baseWidth: Float,
+    val style: StrokeStyle,
     val points: List<StrokePoint>,
 ) {
     /** Rectángulo que contiene el trazo (útil luego para borrar y seleccionar rápido). */
     val bounds: RectF by lazy {
         val r = RectF(points.first().x, points.first().y, points.first().x, points.first().y)
         for (p in points) r.union(p.x, p.y)
-        r.inset(-baseWidth, -baseWidth)
+        r.inset(-style.width, -style.width)
         r
     }
 }

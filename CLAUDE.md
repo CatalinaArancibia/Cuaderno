@@ -101,6 +101,22 @@ Categoría (ej. "Semestre 7", "Personal") → Cuaderno (nombre, portada, tipo de
 - Exportar una página a PNG y un cuaderno completo (o un rango de páginas) a PDF, guardados en Descargas/Cuaderno mediante MediaStore.
 - Copia de seguridad completa (un .zip con la base de datos, las portadas, las imágenes y los PDFs) y restauración.
 
+### 16. Funciones extra (inspiradas en Kilonotes, implementadas desde cero y 100% offline)
+Referencia funcional solamente: NO uses ni descompiles código de otras apps. Todo se implementa desde cero. Nada de cuentas, nube, anuncios, IA online ni compras.
+- Cinta adhesiva para estudiar: tiras de color que tapan contenido; tocar una tira la muestra/oculta. Botón "mostrar/ocultar todas" por página.
+- Lupa / ventana de escritura ampliada: una franja ampliada en la parte inferior donde escribo en grande y se coloca en tamaño normal en la página; el recuadro avanza solo al acercarme al borde derecho y salta de línea.
+- Regla en pantalla: se mueve y rota con dos dedos; los trazos del lápiz cerca de su borde se ajustan a una línea recta. Muestra los grados.
+- Puntero láser: trazo brillante que se desvanece en 1–2 s y no se guarda (para presentar o explicar).
+- Grabación de audio sincronizada: grabar audio mientras escribo (archivo local) y, al reproducir, resaltar los trazos que hice en cada momento; tocar un trazo salta a ese momento del audio. Permiso RECORD_AUDIO pedido solo al usar la función.
+- Esquema del cuaderno (índice): títulos jerárquicos (hasta 3 niveles) enlazados a páginas, en un panel lateral. Se puede crear un título desde una selección con lazo (usando el texto reconocido).
+- Hipervínculos: seleccionar elementos con lazo y enlazarlos a otra página del cuaderno o a una URL.
+- Stickers propios: guardar una selección del lazo como sticker reutilizable, o importar PNG; biblioteca de stickers con favoritos.
+- Plantillas propias: guardar cualquier página como plantilla; agregar los tipos de hoja pentagrama, Cornell y planificador semanal.
+- Carpetas multinivel: subcarpetas dentro de las categorías.
+- Dirección de páginas configurable por cuaderno: desplazamiento vertical continuo o pasar páginas en horizontal.
+- Relleno de figuras: las figuras perfectas pueden tener relleno de color con opacidad ajustable.
+- Extraer texto de imágenes y PDFs escaneados con ML Kit Text Recognition (modelo latino incluido en la app, sin descarga), para copiar el texto y para incluirlo en la búsqueda global.
+
 ## Diseño
 - Interfaz limpia, inspirada en cuadernos de papel. Barra de herramientas flotante y compacta, que se puede ocultar para escribir a pantalla completa.
 - Tema claro y oscuro. Optimizada para tablet en horizontal y vertical.
@@ -120,6 +136,12 @@ Categoría (ej. "Semestre 7", "Personal") → Cuaderno (nombre, portada, tipo de
     - Fase 11: miniaturas, reordenar páginas y marcadores.
     - Fase 12: exportar PNG/PDF y copia de seguridad.
     - Fase 13: pulido (tema oscuro, barra ocultable, ícono de la app, rendimiento, pruebas finales).
+    - Fase 14: cinta adhesiva, regla, puntero láser y relleno de figuras.
+    - Fase 15: lupa / ventana de escritura ampliada y dirección de páginas.
+    - Fase 16: esquema del cuaderno, hipervínculos, carpetas multinivel.
+    - Fase 17: stickers y plantillas propias.
+    - Fase 18: extracción de texto (OCR) de imágenes y PDFs.
+    - Fase 19: grabación de audio sincronizada.
 - Al final de cada fase, ejecuta ./gradlew assembleDebug y corrige todos los errores antes de entregármela.
 - Después de cada fase, dame un resumen corto: qué cambió, qué debo probar en la tablet y cualquier decisión que debas consultarme.
 - Si algo de lo pedido no es viable técnicamente o hay una mejor forma de hacerlo, dímelo antes de implementarlo.
@@ -127,5 +149,7 @@ Categoría (ej. "Semestre 7", "Personal") → Cuaderno (nombre, portada, tipo de
 
 ## Estado
 - Motor de dibujo: propio sobre Canvas con caché en Bitmap (androidx.ink 1.1 sigue en alpha y sus pinceles personalizados son experimentales). Coordenadas de página en puntos (A4 = 595 × 842).
-- Fases terminadas: 1 (Gradle + lienzo con bolígrafo + diagnóstico + rechazo de palma)
-- Siguiente: Fase 2 (4 herramientas, colores, favoritos, grosor, deshacer/rehacer), cuando Catalina pruebe la Fase 1 y diga "siguiente fase"
+- Fases terminadas: 1 (Gradle + lienzo con bolígrafo + diagnóstico + rechazo de palma), 2 (4 herramientas, colores, favoritos, grosor, suavizado, deshacer/rehacer con botones y toques de 2/3 dedos)
+- Pendiente de la Fase 1: Catalina debe reportar qué muestra el diagnóstico con el botón lateral del T-Pen 2 (define el borrador temporal de la Fase 3).
+- Siguiente: Fase 3 (borrador circular, borrador con lazo, botón lateral, zoom y desplazamiento), cuando Catalina diga "siguiente fase".
+- Pendientes: fases 3 a 19.
