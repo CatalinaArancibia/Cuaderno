@@ -1,0 +1,105 @@
+package cl.catalina.cuaderno.editor
+
+import android.graphics.RectF
+import cl.catalina.cuaderno.ink.model.Stroke
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Cálculos geométricos para borrar y seleccionar. Todo en coordenadas de página.
+ * Funciones puras (sin Android salvo RectF), así se pueden probar con pruebas unitarias.
+ */
+object Geometry {
+
+    /** Distancia² del punto (px,py) al segmento a–b. */
+    fun pointSegmentDistSq(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
+        val dx = bx - ax
+        val dy = by - ay
+        val len2 = dx * dx + dy * dy
+        var t = if (len2 == 0f) 0f else ((px - ax) * dx + (py - ay) * dy) / len2
+        t = t.coerceIn(0f, 1f)
+        val cx = ax + t * dx - px
+        val cy = ay + t * dy - py
+        return cx * cx + cy * cy
+    }
+
+    private fun cross(ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float) =
+        (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+
+    /** ¿Se cruzan los segmentos a–b y c–d? */
+    fun segmentsIntersect(
+        ax: Float, ay: Float, bx: Float, by: Float,
+        cx: Float, cy: Float, dx: Float, dy: Float,
+    ): Boolean {
+        val d1 = cross(cx, cy, dx, dy, ax, ay)
+        val d2 = cross(cx, cy, dx, dy, bx, by)
+        val d3 = cross(ax, ay, bx, by, cx, cy)
+        val d4 = cross(ax, ay, bx, by, dx, dy)
+        return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
+    }
+
+    /** Distancia² mínima entre los segmentos a–b y c–d. */
+    fun segmentSegmentDistSq(
+        ax: Float, ay: Float, bx: Float, by: Float,
+        cx: Float, cy: Float, dx: Float, dy: Float,
+    ): Float {
+        if (segmentsIntersect(ax, ay, bx, by, cx, cy, dx, dy)) return 0f
+        return min(
+            min(pointSegmentDistSq(ax, ay, cx, cy, dx, dy), pointSegmentDistSq(bx, by, cx, cy, dx, dy)),
+            min(pointSegmentDistSq(cx, cy, ax, ay, bx, by), pointSegmentDistSq(dx, dy, ax, ay, bx, by)),
+        )
+    }
+
+    /**
+     * ¿El círculo de radio [r] que se movió de (x0,y0) a (x1,y1) toca el trazo?
+     * Se considera el recorrido completo (no solo la posición final), así un movimiento rápido
+     * del borrador no "salta" trazos finos.
+     */
+    fun strokeHitBySweptCircle(stroke: Stroke, x0: Float, y0: Float, x1: Float, y1: Float, r: Float): Boolean {
+        val reach = r + stroke.style.width * 0.6f
+        val b = stroke.bounds
+        if (max(x0, x1) + reach < b.left || min(x0, x1) - reach > b.right ||
+            max(y0, y1) + reach < b.top || min(y0, y1) - reach > b.bottom
+        ) return false
+        val reach2 = reach * reach
+        val pts = stroke.points
+        if (pts.size == 1) return pointSegmentDistSq(pts[0].x, pts[0].y, x0, y0, x1, y1) <= reach2
+        for (i in 1 until pts.size) {
+            val a = pts[i - 1]
+            val c = pts[i]
+            if (segmentSegmentDistSq(a.x, a.y, c.x, c.y, x0, y0, x1, y1) <= reach2) return true
+        }
+        return false
+    }
+
+    /** ¿El punto está dentro del polígono? (polígono = [x0,y0,x1,y1,...], regla par-impar). */
+    fun pointInPolygon(x: Float, y: Float, poly: FloatArray): Boolean {
+        var inside = false
+        val n = poly.size / 2
+        var j = n - 1
+        for (i in 0 until n) {
+            val xi = poly[2 * i]; val yi = poly[2 * i + 1]
+            val xj = poly[2 * j]; val yj = poly[2 * j + 1]
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside
+            j = i
+        }
+        return inside
+    }
+
+    fun polygonBounds(poly: FloatArray): RectF {
+        val r = RectF(poly[0], poly[1], poly[0], poly[1])
+        for (i in 0 until poly.size / 2) r.union(poly[2 * i], poly[2 * i + 1])
+        return r
+    }
+
+    /**
+     * ¿El trazo "queda dentro" del lazo? Se pide que al menos [minFraction] de sus puntos
+     * estén dentro, para tolerar lazos imprecisos sin borrar lo que apenas se rozó.
+     */
+    fun strokeInsideLasso(stroke: Stroke, poly: FloatArray, polyBounds: RectF, minFraction: Float = 0.6f): Boolean {
+        if (!RectF.intersects(stroke.bounds, polyBounds)) return false
+        var inside = 0
+        for (p in stroke.points) if (pointInPolygon(p.x, p.y, poly)) inside++
+        return inside >= stroke.points.size * minFraction
+    }
+}

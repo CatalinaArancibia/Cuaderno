@@ -149,7 +149,7 @@ Referencia funcional solamente: NO uses ni descompiles código de otras apps. To
 
 ## Estado
 - Motor de dibujo: propio sobre Canvas con caché en Bitmap (androidx.ink 1.1 sigue en alpha y sus pinceles personalizados son experimentales). Coordenadas de página en puntos (A4 = 595 × 842).
-- Fases terminadas: 1 (Gradle + lienzo con bolígrafo + diagnóstico + rechazo de palma), 2 (4 herramientas, colores, favoritos, grosor, suavizado, deshacer/rehacer con botones y toques de 2/3 dedos)
-- Pendiente de la Fase 1: Catalina debe reportar qué muestra el diagnóstico con el botón lateral del T-Pen 2 (define el borrador temporal de la Fase 3).
-- Siguiente: Fase 3 (borrador circular, borrador con lazo, botón lateral, zoom y desplazamiento), cuando Catalina diga "siguiente fase".
-- Pendientes: fases 3 a 19.
+- Fases terminadas: 1 (Gradle + lienzo con bolígrafo + diagnóstico + rechazo de palma), 2 (4 herramientas, colores, favoritos, grosor, suavizado, deshacer/rehacer con botones y toques de 2/3 dedos), 3 (borrador circular y con lazo, botón lateral, zoom y desplazamiento con dos dedos)
+- Pendiente de confirmar: qué reporta el botón lateral del T-Pen 2 en el diagnóstico. Hoy el borrador temporal se activa con TOOL_TYPE_ERASER, BUTTON_STYLUS_PRIMARY/SECONDARY o BUTTON_SECONDARY.
+- Siguiente: Fase 4 (Room, biblioteca con categorías, cuadernos, portadas, varias páginas, guardado automático), cuando Catalina diga "siguiente fase".
+- Pendientes: fases 4 a 19.

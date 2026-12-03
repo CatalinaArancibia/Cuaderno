@@ -2,6 +2,9 @@ package cl.catalina.cuaderno.ink
 
 import cl.catalina.cuaderno.ink.model.InkTool
 
+/** Modos del borrador: círculo (borra lo que toca) o lazo (borra lo que encierra). */
+enum class EraserMode { CIRCLE, LASSO }
+
 /** Valores por defecto, rangos y paletas de cada herramienta. */
 object ToolDefaults {
 
@@ -86,6 +89,10 @@ object ToolDefaults {
 
     /** Opacidad con la que se dibuja el destacador. */
     const val HIGHLIGHTER_ALPHA = 0.38f
+
+    /** Diámetro del círculo del borrador en pantalla (dp). */
+    val eraserSizeRange = 10f..90f
+    const val DEFAULT_ERASER_SIZE = 28f
 
     /** Nivel máximo de suavizado en ajustes (0 = desactivado). */
     const val MAX_SMOOTHING = 10

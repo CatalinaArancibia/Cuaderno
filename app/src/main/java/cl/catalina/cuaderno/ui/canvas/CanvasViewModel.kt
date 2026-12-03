@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import cl.catalina.cuaderno.editor.UndoHistory
 import cl.catalina.cuaderno.input.StylusInput
+import cl.catalina.cuaderno.ink.EraserMode
 import cl.catalina.cuaderno.ink.ToolDefaults
 import cl.catalina.cuaderno.ink.model.InkTool
 import cl.catalina.cuaderno.ink.model.Stroke
@@ -41,6 +42,12 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
 
     fun addStroke(stroke: Stroke) = commit(history.current + stroke)
 
+    /** Un gesto de borrado completo = un solo paso de deshacer. */
+    fun eraseStrokes(erased: Set<Stroke>) {
+        if (erased.isEmpty()) return
+        commit(history.current.filterNot { it in erased })
+    }
+
     fun clearPage() {
         if (history.current.isNotEmpty()) commit(emptyList())
     }
@@ -67,10 +74,19 @@ class CanvasViewModel(app: Application) : AndroidViewModel(app) {
         prefs.save(new)
     }
 
-    fun selectTool(tool: InkTool) = updateTools { it.copy(currentTool = tool) }
+    fun selectTool(tool: InkTool) = updateTools { it.copy(currentTool = tool, eraserSelected = false) }
 
+    fun selectEraser() = updateTools { it.copy(eraserSelected = true) }
+
+    fun setEraserMode(mode: EraserMode) = updateTools { it.copy(eraserMode = mode) }
+
+    fun setEraserSize(sizeDp: Float) = updateTools {
+        it.copy(eraserSizeDp = sizeDp.coerceIn(ToolDefaults.eraserSizeRange))
+    }
+
+    /** Elegir un color vuelve a la herramienta de tinta (si estaba el borrador). */
     fun setColor(color: Int) = updateTools {
-        it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(color = color))
+        it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(color = color)).copy(eraserSelected = false)
     }
 
     fun setWidth(width: Float) = updateTools {

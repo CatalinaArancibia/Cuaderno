@@ -56,19 +56,24 @@ fun CanvasScreen(
     val tools by vm.tools.collectAsState()
     var showPanel by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var drawingView by remember { mutableStateOf<DrawingView?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
                 DrawingView(ctx).apply {
                     onStrokeFinished = vm::addStroke
+                    onStrokesErased = vm::eraseStrokes
                     onUndoGesture = vm::undo
                     onRedoGesture = vm::redo
-                }
+                }.also { drawingView = it }
             },
             update = { view ->
                 view.currentStyle = tools.currentStrokeStyle
                 view.smoothing = tools.smoothing
+                view.eraserSelected = tools.eraserSelected
+                view.eraserMode = tools.eraserMode
+                view.eraserSizeDp = tools.eraserSizeDp
                 view.setStrokes(page.strokes)
             },
             modifier = Modifier.fillMaxSize(),
@@ -98,16 +103,28 @@ fun CanvasScreen(
                 onRedo = vm::redo,
                 onToolClick = { tool ->
                     // Tocar la herramienta ya elegida abre/cierra su panel, como en GoodNotes.
-                    if (tool == tools.currentTool) showPanel = !showPanel else vm.selectTool(tool)
+                    if (!tools.eraserSelected && tool == tools.currentTool) showPanel = !showPanel
+                    else vm.selectTool(tool)
+                },
+                onEraserClick = {
+                    if (tools.eraserSelected) showPanel = !showPanel else vm.selectEraser()
                 },
                 onStyleClick = { showPanel = !showPanel },
                 onFavoriteClick = { vm.setColor(it) },
                 onFavoriteLongClick = { vm.pinFavorite(it) },
                 onClearPage = { vm.clearPage() },
+                onFitPage = { drawingView?.resetZoom() },
                 onOpenSettings = { showSettings = true },
                 onOpenDiagnostics = onOpenDiagnostics,
             )
-            if (showPanel) {
+            if (showPanel && tools.eraserSelected) {
+                Spacer(Modifier.height(8.dp))
+                EraserOptionsPanel(
+                    tools = tools,
+                    onModeChange = vm::setEraserMode,
+                    onSizeChange = vm::setEraserSize,
+                )
+            } else if (showPanel) {
                 Spacer(Modifier.height(8.dp))
                 ToolOptionsPanel(
                     tools = tools,
@@ -138,10 +155,12 @@ private fun Toolbar(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onToolClick: (InkTool) -> Unit,
+    onEraserClick: () -> Unit,
     onStyleClick: () -> Unit,
     onFavoriteClick: (Int) -> Unit,
     onFavoriteLongClick: (Int) -> Unit,
     onClearPage: () -> Unit,
+    onFitPage: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
 ) {
@@ -163,7 +182,7 @@ private fun Toolbar(
             ToolbarDivider()
 
             for (tool in InkTool.entries) {
-                val selected = tool == tools.currentTool
+                val selected = !tools.eraserSelected && tool == tools.currentTool
                 IconButton(
                     onClick = { onToolClick(tool) },
                     modifier = Modifier
@@ -177,6 +196,17 @@ private fun Toolbar(
                         tint = Color(tools.styleOf(tool).color),
                     )
                 }
+            }
+            IconButton(
+                onClick = onEraserClick,
+                modifier = Modifier
+                    .padding(horizontal = 1.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (tools.eraserSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                    ),
+            ) {
+                Icon(ToolIcons.Eraser, contentDescription = "Borrador")
             }
             ToolbarDivider()
 
@@ -215,6 +245,7 @@ private fun Toolbar(
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Ajustar página a la pantalla") }, onClick = { menuOpen = false; onFitPage() })
                     DropdownMenuItem(text = { Text("Borrar página") }, onClick = { menuOpen = false; onClearPage() })
                     DropdownMenuItem(text = { Text("Ajustes") }, onClick = { menuOpen = false; onOpenSettings() })
                     DropdownMenuItem(

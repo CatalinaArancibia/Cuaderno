@@ -1,6 +1,7 @@
 package cl.catalina.cuaderno.ui.canvas
 
 import android.content.Context
+import cl.catalina.cuaderno.ink.EraserMode
 import cl.catalina.cuaderno.ink.ToolDefaults
 import cl.catalina.cuaderno.ink.model.InkTool
 import cl.catalina.cuaderno.ink.model.StrokeStyle
@@ -17,6 +18,11 @@ data class ToolState(
     val nibAngleDeg: Float,
     val smoothing: Int,
     val allowFingerDrawing: Boolean,
+    /** ¿Está elegido el borrador? [currentTool] recuerda la última herramienta de tinta. */
+    val eraserSelected: Boolean,
+    val eraserMode: EraserMode,
+    /** Diámetro del círculo del borrador, en dp de pantalla. */
+    val eraserSizeDp: Float,
 ) {
     fun styleOf(tool: InkTool): ToolStyle = styles.getValue(tool)
 
@@ -58,6 +64,12 @@ class ToolPreferences(context: Context) {
             nibAngleDeg = prefs.getFloat("nibAngle", ToolDefaults.DEFAULT_NIB_ANGLE),
             smoothing = prefs.getInt("smoothing", 0),
             allowFingerDrawing = prefs.getBoolean("allowFinger", false),
+            eraserSelected = prefs.getBoolean("eraserSelected", false),
+            eraserMode = prefs.getString("eraserMode", null)
+                ?.let { name -> EraserMode.entries.firstOrNull { it.name == name } }
+                ?: EraserMode.CIRCLE,
+            eraserSizeDp = prefs.getFloat("eraserSize", ToolDefaults.DEFAULT_ERASER_SIZE)
+                .coerceIn(ToolDefaults.eraserSizeRange),
         )
     }
 
@@ -73,6 +85,9 @@ class ToolPreferences(context: Context) {
             putFloat("nibAngle", state.nibAngleDeg)
             putInt("smoothing", state.smoothing)
             putBoolean("allowFinger", state.allowFingerDrawing)
+            putBoolean("eraserSelected", state.eraserSelected)
+            putString("eraserMode", state.eraserMode.name)
+            putFloat("eraserSize", state.eraserSizeDp)
         }.apply() // apply() escribe en segundo plano, sin bloquear la UI
     }
 }
