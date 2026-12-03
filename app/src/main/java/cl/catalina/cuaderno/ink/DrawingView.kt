@@ -327,14 +327,22 @@ class DrawingView(context: Context) : View(context) {
         if (!PalmRejection.isStylusTool(ev.getToolType(0))) return@listener
         if (mode != Mode.NONE || visibility != VISIBLE) return@listener
         val show = a != MotionEvent.ACTION_HOVER_EXIT && wantsEraser(ev, 0) && eraserMode == EraserMode.CIRCLE
-        getLocationInWindow(locationInWindow)
         if (show) {
+            getLocationInWindow(locationInWindow)
             cursorX = ev.getX(0) - locationInWindow[0]
             cursorY = ev.getY(0) - locationInWindow[1]
-        } else {
+            invalidate()
+        } else if (!cursorX.isNaN()) {
+            // Solo se redibuja si había un cursor que ocultar (antes se redibujaba en cada hover).
             cursorX = Float.NaN
+            invalidate()
         }
-        invalidate()
+    }
+
+    /** Solo se mide la latencia del lápiz mientras el lienzo está a la vista (en el editor). */
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        InputLog.measuring = isVisible
     }
 
     override fun onAttachedToWindow() {
@@ -456,6 +464,7 @@ class DrawingView(context: Context) : View(context) {
     // ------------------------------------------------------------------ dibujo en pantalla
 
     override fun onDraw(canvas: Canvas) {
+        InputLog.onCanvasDraw() // medición de "latencia del primer punto" (solo anota un número)
         if (mode == Mode.TRANSFORM) {
             drawDuringTransform(canvas)
             return
@@ -790,6 +799,7 @@ class DrawingView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = ev.actionIndex
                 if (PalmRejection.isStylusTool(ev.getToolType(idx))) {
+                    InputLog.canvasGotStylusDown(ev.eventTime)
                     // Entrega inmediata de los eventos del lápiz (sin esperar al próximo cuadro).
                     requestUnbufferedDispatch(ev)
                     // El lápiz siempre gana: llegue como DOWN o como POINTER_DOWN, haya o no
@@ -798,7 +808,7 @@ class DrawingView(context: Context) : View(context) {
                     if (mode == Mode.NONE) {
                         beginPointer(ev, idx, isStylus = true)
                     } else {
-                        InputLog.canvas(ev.eventTime, "lápiz id=${ev.getPointerId(idx)} ignorado: ya hay otro lápiz activo")
+                        InputLog.canvas(ev.eventTime) { "lápiz id=${ev.getPointerId(idx)} ignorado: ya hay otro lápiz activo" }
                     }
                 } else {
                     onFingerDown(ev, idx, blocked)
@@ -854,7 +864,7 @@ class DrawingView(context: Context) : View(context) {
                         val canceled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             (ev.flags and MotionEvent.FLAG_CANCELED) != 0
                         if (canceled && mode != Mode.ERASE) {
-                            InputLog.canvas(ev.eventTime, "trazo descartado: FLAG_CANCELED en id=$id")
+                            InputLog.canvas(ev.eventTime) { "trazo descartado: FLAG_CANCELED en id=$id" }
                             cancelActive()
                         } else {
                             when (mode) {
@@ -882,7 +892,7 @@ class DrawingView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                if (isDrawingMode()) InputLog.canvas(ev.eventTime, "ACTION_CANCEL: se descarta el gesto en curso")
+                if (isDrawingMode()) InputLog.canvas(ev.eventTime) { "ACTION_CANCEL: se descarta el gesto en curso" }
                 cancelActive()
                 if (mode == Mode.TRANSFORM) endTransform()
                 pinchCandidate = false
@@ -897,7 +907,7 @@ class DrawingView(context: Context) : View(context) {
         val palm = StylusInput.palmRejection
         val id = ev.getPointerId(idx)
         if (blocked) {
-            InputLog.canvas(ev.eventTime, "dedo id=$id ignorado (lápiz tocando, en hover o hace < 500 ms)")
+            InputLog.canvas(ev.eventTime) { "dedo id=$id ignorado (lápiz tocando, en hover o hace < 500 ms)" }
             return
         }
         val fingers = fingerIndices(ev)
@@ -910,12 +920,12 @@ class DrawingView(context: Context) : View(context) {
                 pinchId2 = ev.getPointerId(fingers[1])
                 pinchStartCx = centroidX(ev); pinchStartCy = centroidY(ev); pinchStartSpan = span(ev)
                 pinchPrevCx = pinchStartCx; pinchPrevCy = pinchStartCy; pinchPrevSpan = pinchStartSpan
-                InputLog.canvas(ev.eventTime, "dos dedos: posible zoom/desplazamiento")
+                InputLog.canvas(ev.eventTime) { "dos dedos: posible zoom/desplazamiento" }
             }
         } else if (mode == Mode.NONE && palm.allowFingerDrawing && ev.pointerCount == 1) {
             beginPointer(ev, idx, isStylus = false)
         } else {
-            InputLog.canvas(ev.eventTime, "dedo id=$id: no dibuja (solo gestos de dos dedos)")
+            InputLog.canvas(ev.eventTime) { "dedo id=$id: no dibuja (solo gestos de dos dedos)" }
         }
     }
 
@@ -964,12 +974,12 @@ class DrawingView(context: Context) : View(context) {
                 drawLiveIncrement() // el primer punto se ve de inmediato
             }
         }
-        InputLog.canvas(
-            ev.eventTime,
+        InputLog.canvas(ev.eventTime) {
             "${modeLabel()} iniciado: id=${ev.getPointerId(idx)} ${InputLog.tool(ev.getToolType(idx))}" +
-                " (${MotionEvent.actionToString(ev.actionMasked).removePrefix("ACTION_")}, ${ev.pointerCount} puntero(s) en pantalla)",
-        )
-        invalidate()
+                " (${MotionEvent.actionToString(ev.actionMasked).removePrefix("ACTION_")}, ${ev.pointerCount} puntero(s) en pantalla)"
+        }
+        if (mode == Mode.INK && isStylus) InputLog.firstPointQueued(ev.eventTime)
+        invalidate() // el primer punto ya está en la capa en vivo: se muestra en el próximo cuadro
     }
 
     private fun modeLabel() = when (mode) {

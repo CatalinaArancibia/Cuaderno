@@ -1,6 +1,8 @@
 package cl.catalina.cuaderno
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
+import android.os.StrictMode
 import cl.catalina.cuaderno.data.NotebookRepository
 import cl.catalina.cuaderno.data.db.CuadernoDatabase
 import cl.catalina.cuaderno.ink.FontCatalog
@@ -29,8 +31,34 @@ class CuadernoApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        enableStrictModeInDebug()
         FontCatalog.init(this)
         // Indexa lo que haya quedado pendiente (p. ej., páginas editadas antes de cerrar la app).
         IndexWorker.schedule(this, delaySeconds = 10)
+    }
+
+    /**
+     * Solo en la versión debug: StrictMode avisa si el hilo principal lee/escribe disco o usa la red
+     * (lo que congelaría el lápiz). Aviso = borde rojo que parpadea en la pantalla + línea en Logcat
+     * con la etiqueta "StrictMode" y el lugar exacto del código.
+     */
+    private fun enableStrictModeInDebug() {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        StrictMode.setThreadPolicy(
+            StrictMode.ThreadPolicy.Builder()
+                .detectDiskReads()
+                .detectDiskWrites()
+                .detectNetwork()
+                .penaltyLog()
+                .penaltyFlashScreen()
+                .build(),
+        )
+        StrictMode.setVmPolicy(
+            StrictMode.VmPolicy.Builder()
+                .detectLeakedSqlLiteObjects()
+                .detectLeakedClosableObjects()
+                .penaltyLog()
+                .build(),
+        )
     }
 }

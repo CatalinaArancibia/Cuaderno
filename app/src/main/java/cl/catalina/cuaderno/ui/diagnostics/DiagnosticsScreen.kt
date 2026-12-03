@@ -26,11 +26,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +50,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cl.catalina.cuaderno.input.InputLog
 import cl.catalina.cuaderno.input.StylusInput
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 /**
@@ -62,7 +68,29 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     DisposableEffect(Unit) {
         val listener: (MotionEvent) -> Unit = state::onEvent
         StylusInput.addListener(listener)
-        onDispose { StylusInput.removeListener(listener) }
+        InputLog.recording = true // el registro de texto solo corre con esta pantalla abierta…
+        onDispose {
+            StylusInput.removeListener(listener)
+            InputLog.recording = InputLog.recordInEditor // …salvo que se pida también en el editor
+        }
+    }
+    // El registro se lee como máximo 10 veces por segundo, y solo se copia si cambió.
+    val log = remember { InputLogView() }
+    LaunchedEffect(Unit) {
+        var seenLog = -1L
+        var seenLatency = -1L
+        while (true) {
+            if (InputLog.version != seenLog) {
+                seenLog = InputLog.version
+                log.lines = InputLog.snapshot()
+            }
+            if (InputLog.latencyVersion != seenLatency) {
+                seenLatency = InputLog.latencyVersion
+                log.latencies = InputLog.latencySnapshot()
+                log.notDrawn = InputLog.strokesNotDrawn
+            }
+            delay(100)
+        }
     }
 
     Scaffold(
@@ -86,12 +114,12 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             if (maxWidth > maxHeight) {
                 Row(Modifier.fillMaxSize()) {
                     TouchArea(state, Modifier.weight(1f).fillMaxHeight())
-                    InfoPanel(state, Modifier.width(420.dp).fillMaxHeight())
+                    InfoPanel(state, log, Modifier.width(420.dp).fillMaxHeight())
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
                     TouchArea(state, Modifier.weight(1f).fillMaxWidth())
-                    InfoPanel(state, Modifier.weight(1f).fillMaxWidth())
+                    InfoPanel(state, log, Modifier.weight(1f).fillMaxWidth())
                 }
             }
         }
@@ -157,7 +185,7 @@ private fun TouchArea(state: DiagnosticsState, modifier: Modifier) {
 }
 
 @Composable
-private fun InfoPanel(state: DiagnosticsState, modifier: Modifier) {
+private fun InfoPanel(state: DiagnosticsState, log: InputLogView, modifier: Modifier) {
     val snap = state.snapshot
     val mono = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
     Column(
@@ -166,6 +194,8 @@ private fun InfoPanel(state: DiagnosticsState, modifier: Modifier) {
             .verticalScroll(rememberScrollState())
             .padding(12.dp),
     ) {
+        LatencySection(log, mono)
+        Spacer(Modifier.height(8.dp))
         Section("Evento")
         if (snap == null) {
             Text("Esperando eventos…", style = mono)
@@ -207,7 +237,72 @@ private fun InfoPanel(state: DiagnosticsState, modifier: Modifier) {
         Spacer(Modifier.height(8.dp))
         Section("Registro (sin MOVE, el más reciente arriba)")
         for (line in state.log) Text(line, style = mono, maxLines = 1)
+        Spacer(Modifier.height(8.dp))
+        InputLogSection(log, mono)
     }
+}
+
+/** Lo que la pantalla muestra de [InputLog], copiado cada 100 ms como máximo. */
+private class InputLogView {
+    var lines by mutableStateOf<List<String>>(emptyList())
+    var latencies by mutableStateOf<List<InputLog.Latency>>(emptyList())
+    var notDrawn by mutableIntStateOf(0)
+}
+
+@Composable
+private fun LatencySection(log: InputLogView, mono: androidx.compose.ui.text.TextStyle) {
+    Section("Latencia del lápiz (medida en el editor)")
+    val list = log.latencies
+    val last = list.lastOrNull()
+    if (last == null) {
+        Text(
+            "Escribe unos trazos en un cuaderno y vuelve aquí.\n" +
+                "Mide desde que el lápiz toca la pantalla (event.eventTime del DOWN) hasta el primer " +
+                "onDraw del lienzo que ya muestra ese punto.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    } else {
+        Text(
+            "latencia del primer punto: ${last.totalMs} ms",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (last.totalMs > 50) EraserColor else FingerColor,
+        )
+        val recent = list.takeLast(10)
+        Text(
+            buildString {
+                appendLine("  entrega del sistema (toque → app): ${last.deliveryMs} ms")
+                appendLine("  dentro de la app (app → onDraw):   ${last.appMs} ms")
+                appendLine("últimos ${recent.size}: promedio ${recent.map { it.totalMs }.average().toLong()} ms · máx ${recent.maxOf { it.totalMs }} ms")
+                append("detalle (ms, el último a la derecha): ${recent.joinToString(" ") { it.totalMs.toString() }}")
+            },
+            style = mono,
+        )
+    }
+    if (log.notDrawn > 0) {
+        Text("toques del lápiz en el lienzo sin primer punto dibujado: ${log.notDrawn}", style = mono, color = EraserColor)
+    }
+    TextButton(onClick = InputLog::clearLatency) { Text("Reiniciar mediciones") }
+}
+
+@Composable
+private fun InputLogSection(log: InputLogView, mono: androidx.compose.ui.text.TextStyle) {
+    Section("Secuencia de entrada (ventana y lienzo, la más reciente arriba)")
+    var inEditor by remember { mutableStateOf(InputLog.recordInEditor) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "Registrar también en el editor (para depurar; apágalo al terminar)",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = inEditor, onCheckedChange = {
+            inEditor = it
+            InputLog.recordInEditor = it
+        })
+    }
+    TextButton(onClick = InputLog::clear) { Text("Borrar registro") }
+    if (log.lines.isEmpty()) Text("Sin eventos todavía.", style = mono)
+    for (line in log.lines.asReversed()) Text(line, style = mono, maxLines = 2)
 }
 
 @Composable
