@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.library
 
+import cl.catalina.cuaderno.ui.theme.GlassDialog
+import cl.catalina.cuaderno.ui.theme.DialogButton
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -62,7 +64,7 @@ fun TextInputDialog(
     placeholder: String = "",
 ) {
     var text by remember { mutableStateOf(initial) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -74,20 +76,20 @@ fun TextInputDialog(
             )
         },
         confirmButton = {
-            TextButton(enabled = text.isNotBlank(), onClick = { onConfirm(text.trim()) }) { Text(confirmLabel) }
+            DialogButton(enabled = text.isNotBlank(), onClick = { onConfirm(text.trim()) }) { Text(confirmLabel) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 
 @Composable
 fun ConfirmDialog(title: String, message: String, confirmLabel: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(message) },
-        confirmButton = { TextButton(onClick = onConfirm) { Text(confirmLabel) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        confirmButton = { DialogButton(onClick = onConfirm) { Text(confirmLabel) } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 
@@ -184,7 +186,7 @@ fun NewNotebookDialog(
     val session = remember { CoverImageSession() }
     var categoryMenu by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = { discardImages(session.imported); onDismiss() },
         title = { Text("Nuevo cuaderno") },
         text = {
@@ -218,7 +220,7 @@ fun NewNotebookDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            DialogButton(
                 enabled = name.isNotBlank(),
                 onClick = {
                     discardImages(session.unused(cover))
@@ -227,7 +229,7 @@ fun NewNotebookDialog(
             ) { Text("Crear") }
         },
         dismissButton = {
-            TextButton(onClick = { discardImages(session.imported); onDismiss() }) { Text("Cancelar") }
+            DialogButton(onClick = { discardImages(session.imported); onDismiss() }) { Text("Cancelar") }
         },
     )
 }
@@ -243,15 +245,15 @@ fun CoverDialog(
 ) {
     var cover by remember { mutableStateOf(initial) }
     val session = remember { CoverImageSession() }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = { discardImages(session.imported); onDismiss() },
         title = { Text("Portada") },
         text = { CoverPicker(cover, { cover = it }, session, importImage) },
         confirmButton = {
-            TextButton(onClick = { discardImages(session.unused(cover)); onSave(cover) }) { Text("Guardar") }
+            DialogButton(onClick = { discardImages(session.unused(cover)); onSave(cover) }) { Text("Guardar") }
         },
         dismissButton = {
-            TextButton(onClick = { discardImages(session.imported); onDismiss() }) { Text("Cancelar") }
+            DialogButton(onClick = { discardImages(session.imported); onDismiss() }) { Text("Cancelar") }
         },
     )
 }
@@ -265,7 +267,7 @@ fun MoveNotebookDialog(
     onDismiss: () -> Unit,
 ) {
     var selected by remember { mutableStateOf(currentCategoryId) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Mover a…") },
         text = {
@@ -284,7 +286,7 @@ fun MoveNotebookDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onMove(selected) }) { Text("Mover") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        confirmButton = { DialogButton(onClick = { onMove(selected) }) { Text("Mover") } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }

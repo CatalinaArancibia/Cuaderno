@@ -418,6 +418,19 @@ class DrawingView(context: Context) : View(context) {
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     /** "Mesa" detrás de la hoja: clara u oscura según el tema (res/values[-night]/colors.xml). */
     private val deskColor = context.getColor(cl.catalina.cuaderno.R.color.mesa)
+    private val pageClip = Path()
+    /** Sombra de la hoja: una amplia y difusa, y otra cercana más definida (tono cálido). */
+    private val nightUi = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+        android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private val pageShadowFar = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Tono cálido en el tema claro; negro más intenso sobre la mesa oscura.
+        color = if (nightUi) 0x8C000000.toInt() else 0x2452432C
+        maskFilter = android.graphics.BlurMaskFilter(14f * resources.displayMetrics.density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+    private val pageShadowNear = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (nightUi) 0x66000000 else 0x1F3C3428
+        maskFilter = android.graphics.BlurMaskFilter(2.5f * resources.displayMetrics.density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
     private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         setShadowLayer(6f * density, 0f, 2f * density, 0x40000000)
@@ -533,6 +546,12 @@ class DrawingView(context: Context) : View(context) {
             cursorX = Float.NaN
             invalidate()
         }
+    }
+
+    /** Solo se mide la latencia del lápiz mientras el lienzo está a la vista (en el editor). */
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        cl.catalina.cuaderno.input.LatencyMeter.measuring = isVisible
     }
 
     override fun onAttachedToWindow() {
@@ -700,9 +719,25 @@ class DrawingView(context: Context) : View(context) {
             tmpRect.inset(-2, -2)
             c.clipRect(tmpRect)
         }
-        if (layer == Layer.BASE) c.drawColor(deskColor) else c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+        if (layer == Layer.BASE) {
+            c.drawColor(deskColor)
+            // Sombra suave y realista bajo la hoja (en px de pantalla), antes de la hoja.
+            tmpRectF.set(pageRect)
+            cacheMatrix.mapRect(tmpRectF)
+            val r = PAGE_CORNER_DP * density
+            tmpRectF.offset(0f, 3f * density)
+            c.drawRoundRect(tmpRectF, r, r, pageShadowFar)
+            tmpRectF.offset(0f, -2f * density)
+            c.drawRoundRect(tmpRectF, r, r, pageShadowNear)
+        } else c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         c.concat(cacheMatrix)
         if (layer == Layer.BASE) {
+            // Hoja con esquinas de 3 dp.
+            val rPage = PAGE_CORNER_DP * density / cacheMatrix.mapRadius(1f).coerceAtLeast(0.01f)
+            pageClip.reset()
+            pageClip.addRoundRect(pageRect, rPage, rPage, Path.Direction.CW)
+            c.save()
+            c.clipPath(pageClip)
             if (pdfRef != null) {
                 c.drawRect(pageRect, pdfPagePaint)
                 drawPdf(c, detail = true)
@@ -710,6 +745,7 @@ class DrawingView(context: Context) : View(context) {
                 c.drawRect(pageRect, pagePaint)
                 PaperRenderer.drawPattern(c, paper, paperPaint, pageRect.width(), pageRect.height())
             }
+            c.restore()
         }
         c.clipRect(pageRect)
         // BASE: capa 0 (destacador, imágenes). INK: capa 1 (tinta) y encima la 2 (cinta adhesiva).
@@ -767,6 +803,7 @@ class DrawingView(context: Context) : View(context) {
     // ------------------------------------------------------------------ dibujo en pantalla
 
     override fun onDraw(canvas: Canvas) {
+        cl.catalina.cuaderno.input.LatencyMeter.onCanvasDraw() // solo anota un número
         drawFrame(canvas)
         // Fondo desenfocado bajo la repisa y los paneles de vidrio (no durante zoom/desplazamiento).
         if (glass.hasRegions && mode != Mode.TRANSFORM && swipeOffset == 0f) glass.draw(canvas)
@@ -1607,6 +1644,7 @@ class DrawingView(context: Context) : View(context) {
                 addPoint(ev.getX(idx), ev.getY(idx), pressureOf(ev, idx, isStylus), ev.eventTime,
                     ev.getAxisValue(MotionEvent.AXIS_TILT, idx), ev.getAxisValue(MotionEvent.AXIS_ORIENTATION, idx),
                     first = true)
+                if (isStylus) cl.catalina.cuaderno.input.LatencyMeter.firstPointQueued(ev.eventTime)
                 holdAnchorX = ev.getX(idx)
                 holdAnchorY = ev.getY(idx)
                 restartHoldTimer()
@@ -2356,6 +2394,8 @@ class DrawingView(context: Context) : View(context) {
         const val ROTATE_SNAP_DEG = 4f
         /** Tamaño mínimo (pt) al achicar una selección. */
         const val MIN_SELECTION_PT = 6f
+        /** Radio de las esquinas de la hoja (dp de pantalla). */
+        const val PAGE_CORNER_DP = 3f
         /** El fondo de vidrio se rehace tras este tiempo sin cambios (ms). */
         const val GLASS_IDLE_MS = 180L
         /** Audio: se resaltan los trazos hechos en esta ventana antes del momento que suena (ms). */

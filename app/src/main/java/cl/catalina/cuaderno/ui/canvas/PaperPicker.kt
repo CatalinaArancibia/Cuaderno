@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassDialog
+import cl.catalina.cuaderno.ui.theme.DialogButton
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
@@ -116,16 +118,16 @@ fun PaperDialog(
     onDismiss: () -> Unit,
 ) {
     var paper by remember { mutableStateOf(current) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Tipo de hoja") },
         text = { PaperPicker(paper) { paper = it } },
         confirmButton = {
             Row {
-                TextButton(onClick = { onApplyToPage(paper) }) { Text("Solo esta página") }
-                TextButton(onClick = { onApplyToNotebook(paper) }) { Text("Todo el cuaderno") }
+                DialogButton(onClick = { onApplyToPage(paper) }) { Text("Solo esta página") }
+                DialogButton(onClick = { onApplyToNotebook(paper) }) { Text("Todo el cuaderno") }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }

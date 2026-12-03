@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassDialog
+import cl.catalina.cuaderno.ui.theme.DialogButton
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -64,12 +66,12 @@ private fun rememberFileImage(file: File): ImageBitmap? {
 @Composable
 fun NameDialog(title: String, initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf(initial) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nombre") }, singleLine = true) },
-        confirmButton = { TextButton(onClick = { onSave(name.trim()) }) { Text("Guardar") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        confirmButton = { DialogButton(onClick = { onSave(name.trim()) }) { Text("Guardar") } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 
@@ -90,7 +92,7 @@ fun StickerLibraryDialog(
 ) {
     var onlyFavorites by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) onImport(uri) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Stickers") },
         text = {
@@ -98,7 +100,7 @@ fun StickerLibraryDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(selected = onlyFavorites, onClick = { onlyFavorites = !onlyFavorites }, label = { Text("★ Favoritos") })
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                    DialogButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
                         Text("Importar PNG")
                     }
                 }
@@ -130,7 +132,7 @@ fun StickerLibraryDialog(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 rememberFileImage(thumbOf(s))?.let { Image(it, contentDescription = s.name, modifier = Modifier.padding(6.dp)) }
-                                TextButton(onClick = { onFavorite(s.id, !s.favorite) }, modifier = Modifier.align(Alignment.TopEnd).size(36.dp)) {
+                                DialogButton(onClick = { onFavorite(s.id, !s.favorite) }, modifier = Modifier.align(Alignment.TopEnd).size(36.dp)) {
                                     Text(if (s.favorite) "★" else "☆")
                                 }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -143,7 +145,7 @@ fun StickerLibraryDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+        confirmButton = { DialogButton(onClick = onDismiss) { Text("Cerrar") } },
     )
 }
 
@@ -157,7 +159,7 @@ fun TemplatePickerDialog(
     onDelete: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Nueva página desde plantilla") },
         text = {
@@ -193,7 +195,7 @@ fun TemplatePickerDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+        confirmButton = { DialogButton(onClick = onDismiss) { Text("Cerrar") } },
     )
 }
 
@@ -209,7 +211,7 @@ fun OcrDialog(
     onDismiss: () -> Unit,
 ) {
     var text by remember(state.text) { mutableStateOf(state.text) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Texto extraído") },
         text = {
@@ -237,11 +239,11 @@ fun OcrDialog(
         confirmButton = {
             if (!state.busy && state.text.isNotBlank()) {
                 Row {
-                    TextButton(onClick = { onInsert(text) }) { Text("Agregar a la página") }
-                    TextButton(onClick = { onCopy(text) }) { Text("Copiar") }
+                    DialogButton(onClick = { onInsert(text) }) { Text("Agregar a la página") }
+                    DialogButton(onClick = { onCopy(text) }) { Text("Copiar") }
                 }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cerrar") } },
     )
 }

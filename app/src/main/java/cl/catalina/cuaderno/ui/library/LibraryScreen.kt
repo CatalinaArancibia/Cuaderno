@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.library
 
+import cl.catalina.cuaderno.ui.theme.GlassDialog
+import cl.catalina.cuaderno.ui.theme.DialogButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateDpAsState
@@ -285,7 +287,7 @@ fun LibraryScreen(
         )
     }
     backup.running?.let { label ->
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = {},
             confirmButton = {},
             title = { Text(label) },
@@ -293,23 +295,23 @@ fun LibraryScreen(
         )
     }
     if (backup.result != null || backup.error != null) {
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = vm::dismissBackup,
-            confirmButton = { TextButton(onClick = vm::dismissBackup) { Text("Aceptar") } },
+            confirmButton = { DialogButton(onClick = vm::dismissBackup) { Text("Aceptar") } },
             title = { Text(if (backup.error != null) "Algo salió mal" else "Listo") },
             text = { Text(backup.error ?: backup.result.orEmpty()) },
         )
     }
     if (backup.restoreReady) {
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = {},
-            confirmButton = { TextButton(onClick = vm::restartToRestore) { Text("Reiniciar ahora") } },
+            confirmButton = { DialogButton(onClick = vm::restartToRestore) { Text("Reiniciar ahora") } },
             title = { Text("Copia de seguridad lista") },
             text = { Text("La app se reiniciará para terminar de restaurar.") },
         )
     }
     if (pdfImport.importing) {
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = {},
             confirmButton = {},
             title = { Text("Importando PDF…") },
@@ -317,9 +319,9 @@ fun LibraryScreen(
         )
     }
     pdfImport.error?.let { msg ->
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = vm::dismissPdfError,
-            confirmButton = { TextButton(onClick = vm::dismissPdfError) { Text("Aceptar") } },
+            confirmButton = { DialogButton(onClick = vm::dismissPdfError) { Text("Aceptar") } },
             title = { Text("No se pudo importar") },
             text = { Text(msg) },
         )

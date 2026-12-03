@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassDialog
+import cl.catalina.cuaderno.ui.theme.DialogButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,7 +37,7 @@ fun ExportPdfDialog(pageCount: Int, currentIndex: Int, onExport: (from: Int, to:
     val f = from.toIntOrNull()
     val t = to.toIntOrNull()
     val customOk = f != null && t != null && f in 1..pageCount && t in f..pageCount
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Exportar a PDF") },
         text = {
@@ -55,7 +57,7 @@ fun ExportPdfDialog(pageCount: Int, currentIndex: Int, onExport: (from: Int, to:
             }
         },
         confirmButton = {
-            TextButton(
+            DialogButton(
                 enabled = range != PdfRange.CUSTOM || customOk,
                 onClick = {
                     when (range) {
@@ -66,7 +68,7 @@ fun ExportPdfDialog(pageCount: Int, currentIndex: Int, onExport: (from: Int, to:
                 },
             ) { Text("Exportar") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 
@@ -97,7 +99,7 @@ private fun NumberField(value: String, onChange: (String) -> Unit, label: String
 @Composable
 fun ExportStatus(state: ExportUi, onDismiss: () -> Unit) {
     when {
-        state.running -> AlertDialog(
+        state.running -> GlassDialog(
             onDismissRequest = {},
             confirmButton = {},
             title = { Text("Exportando…") },
@@ -113,9 +115,9 @@ fun ExportStatus(state: ExportUi, onDismiss: () -> Unit) {
                 }
             },
         )
-        state.result != null || state.error != null -> AlertDialog(
+        state.result != null || state.error != null -> GlassDialog(
             onDismissRequest = onDismiss,
-            confirmButton = { TextButton(onClick = onDismiss) { Text("Aceptar") } },
+            confirmButton = { DialogButton(onClick = onDismiss) { Text("Aceptar") } },
             title = { Text(if (state.error != null) "No se pudo exportar" else "Listo") },
             text = { Text(state.error ?: state.result.orEmpty()) },
         )

@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassDialog
+import cl.catalina.cuaderno.ui.theme.DialogButton
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -122,13 +124,18 @@ fun PagesScreen(
     val numberOf = remember(pages) { pages.withIndex().associate { (i, p) -> p.id to i + 1 } }
     val shown = if (onlyBookmarks) order.filter { it.bookmarkName != null } else order
 
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxSize().blockTouches()) {
+    cl.catalina.cuaderno.ui.theme.GlassSurface(
+        shape = androidx.compose.ui.graphics.RectangleShape,
+        strong = true,
+        elevation = 0.dp,
+        modifier = Modifier.fillMaxSize().blockTouches(),
+    ) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).horizontalScroll(rememberScrollState()),
             ) {
-                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver a la página") }
+                cl.catalina.cuaderno.ui.theme.GlassIconButton(cl.catalina.cuaderno.ui.theme.Sym.arrowBack, "Volver a la página", onClose)
                 Text(
                     if (selecting) "${selected.size} seleccionada(s)" else "Páginas (${pages.size})",
                     style = MaterialTheme.typography.titleLarge,
@@ -141,16 +148,16 @@ fun PagesScreen(
                 )
                 Spacer(Modifier.width(8.dp))
                 if (selecting) {
-                    TextButton(enabled = selected.isNotEmpty(), onClick = { onDuplicate(selected.toSet()); selected.clear(); selecting = false }) { Text("Duplicar") }
-                    TextButton(enabled = selected.isNotEmpty(), onClick = { askMove = true }) { Text("Mover a…") }
-                    TextButton(
+                    DialogButton(enabled = selected.isNotEmpty(), onClick = { onDuplicate(selected.toSet()); selected.clear(); selecting = false }) { Text("Duplicar") }
+                    DialogButton(enabled = selected.isNotEmpty(), onClick = { askMove = true }) { Text("Mover a…") }
+                    DialogButton(
                         enabled = selected.isNotEmpty() && selected.size < pages.size,
                         onClick = { confirmDelete = true },
                     ) { Text("Eliminar", color = if (selected.isNotEmpty() && selected.size < pages.size) MaterialTheme.colorScheme.error else Color.Unspecified) }
-                    TextButton(onClick = { selected.clear(); selected.addAll(pages.map { it.id }) }) { Text("Todas") }
-                    TextButton(onClick = { selecting = false; selected.clear() }) { Text("Listo") }
+                    DialogButton(onClick = { selected.clear(); selected.addAll(pages.map { it.id }) }) { Text("Todas") }
+                    DialogButton(onClick = { selecting = false; selected.clear() }) { Text("Listo") }
                 } else {
-                    TextButton(onClick = { selecting = true }) { Text("Seleccionar") }
+                    DialogButton(onClick = { selecting = true }) { Text("Seleccionar") }
                 }
             }
             if (!selecting && !onlyBookmarks) {
@@ -252,26 +259,26 @@ fun PagesScreen(
     }
 
     if (confirmDelete) {
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("¿Eliminar ${selected.size} página(s)?") },
             text = { Text("Se eliminarán con todo su contenido. Esta acción no se puede deshacer.") },
             confirmButton = {
-                TextButton(onClick = {
+                DialogButton(onClick = {
                     onDelete(selected.toSet())
                     selected.clear()
                     selecting = false
                     confirmDelete = false
                 }) { Text("Eliminar", color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
+            dismissButton = { DialogButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
         )
     }
     if (askMove) {
         var text by remember { mutableStateOf("1") }
         val n = text.toIntOrNull()
         val max = pages.size - selected.size + 1
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = { askMove = false },
             title = { Text("Mover ${selected.size} página(s)") },
             text = {
@@ -287,7 +294,7 @@ fun PagesScreen(
                 }
             },
             confirmButton = {
-                TextButton(enabled = n != null && n in 1..max, onClick = {
+                DialogButton(enabled = n != null && n in 1..max, onClick = {
                     val ids = pages.filter { it.id in selected }.map { it.id }
                     onMove(ids, n!! - 1)
                     selected.clear()
@@ -295,7 +302,7 @@ fun PagesScreen(
                     askMove = false
                 }) { Text("Mover") }
             },
-            dismissButton = { TextButton(onClick = { askMove = false }) { Text("Cancelar") } },
+            dismissButton = { DialogButton(onClick = { askMove = false }) { Text("Cancelar") } },
         )
     }
 }
@@ -346,7 +353,7 @@ private fun PageCell(
                         .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (selected) Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+                    if (selected) cl.catalina.cuaderno.ui.theme.SymbolIcon(cl.catalina.cuaderno.ui.theme.Sym.check, null, tint = MaterialTheme.colorScheme.onPrimary, size = 18.dp)
                 }
             }
         }
@@ -425,7 +432,7 @@ fun BookmarkDialog(
 ) {
     var name by remember { mutableStateOf(initialName.orEmpty()) }
     var color by remember { mutableStateOf(initialColor ?: BookmarkColors[0]) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initialName == null) "Nuevo marcador" else "Marcador") },
         text = {
@@ -443,11 +450,11 @@ fun BookmarkDialog(
                 }
             }
         },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name, color) }) { Text("Guardar") } },
+        confirmButton = { DialogButton(enabled = name.isNotBlank(), onClick = { onSave(name, color) }) { Text("Guardar") } },
         dismissButton = {
             Row {
-                if (initialName != null) TextButton(onClick = onRemove) { Text("Quitar", color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = onDismiss) { Text("Cancelar") }
+                if (initialName != null) DialogButton(onClick = onRemove) { Text("Quitar", color = MaterialTheme.colorScheme.error) }
+                DialogButton(onClick = onDismiss) { Text("Cancelar") }
             }
         },
     )

@@ -21,6 +21,10 @@ object StylusInput {
     fun dispatch(ev: MotionEvent) {
         palmRejection.onMotionEvent(ev)
         InputLog.window(ev) // no hace nada si el diagnóstico no está registrando
+        val a = ev.actionMasked
+        if ((a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) &&
+            PalmRejection.isStylusTool(ev.getToolType(ev.actionIndex))
+        ) LatencyMeter.stylusDown(ev.eventTime)
         for (l in listeners) l(ev)
     }
 }

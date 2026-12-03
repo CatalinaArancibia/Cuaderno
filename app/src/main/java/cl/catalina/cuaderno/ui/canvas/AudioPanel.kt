@@ -54,12 +54,7 @@ fun AudioPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        tonalElevation = 3.dp,
-        shadowElevation = 8.dp,
-        modifier = modifier.widthIn(max = 640.dp).blockTouches(),
-    ) {
+    GlassPanel("audio", modifier.widthIn(max = 640.dp).blockTouches()) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (state.recording) {

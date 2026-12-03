@@ -1,26 +1,36 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import cl.catalina.cuaderno.ink.ToolDefaults
+import cl.catalina.cuaderno.ui.theme.Cuaderno
+import cl.catalina.cuaderno.ui.theme.DialogButton
+import cl.catalina.cuaderno.ui.theme.GlassDialog
+import cl.catalina.cuaderno.ui.theme.Radii
+import cl.catalina.cuaderno.ui.theme.Spacing
+import cl.catalina.cuaderno.ui.theme.Sym
+import cl.catalina.cuaderno.ui.theme.SymbolIcon
+import cl.catalina.cuaderno.ui.theme.glass
 import kotlin.math.roundToInt
 
-/** Ajustes de escritura. Más adelante se convertirá en una pantalla de ajustes completa. */
+/** Ajustes de escritura, agrupados en tarjetas de vidrio. */
 @Composable
 fun SettingsDialog(
     tools: ToolState,
@@ -31,72 +41,92 @@ fun SettingsDialog(
     onFillAlphaChange: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Ajustes") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    "Suavizado del trazo: " + if (tools.smoothing == 0) "desactivado" else "${tools.smoothing}",
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                Slider(
-                    value = tools.smoothing.toFloat(),
-                    onValueChange = { onSmoothingChange(it.roundToInt()) },
-                    valueRange = 0f..ToolDefaults.MAX_SMOOTHING.toFloat(),
-                    steps = ToolDefaults.MAX_SMOOTHING - 1,
-                )
-                Text(
-                    "Redondea pequeños temblores. Valores altos hacen que la tinta siga al lápiz con un leve retraso.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Permitir dibujar con el dedo", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            "Para usar la app sin lápiz. Cuando el lápiz está cerca, los dedos se siguen ignorando.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Switch(checked = tools.allowFingerDrawing, onCheckedChange = onAllowFingerChange)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(Spacing.m),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                SettingsCard("Escritura", Sym.stylus) {
+                    Text(
+                        "Suavizado del trazo: " + if (tools.smoothing == 0) "desactivado" else "${tools.smoothing}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Cuaderno.colors.ink,
+                    )
+                    Slider(
+                        value = tools.smoothing.toFloat(),
+                        onValueChange = { onSmoothingChange(it.roundToInt()) },
+                        valueRange = 0f..ToolDefaults.MAX_SMOOTHING.toFloat(),
+                        steps = ToolDefaults.MAX_SMOOTHING - 1,
+                    )
+                    Hint("Redondea pequeños temblores. Valores altos hacen que la tinta siga al lápiz con un leve retraso.")
+                    SettingSwitch(
+                        "Permitir dibujar con el dedo",
+                        "Para usar la app sin lápiz. Cuando el lápiz está cerca, los dedos se siguen ignorando.",
+                        tools.allowFingerDrawing, onAllowFingerChange,
+                    )
                 }
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Figuras perfectas", style = MaterialTheme.typography.labelLarge)
+                SettingsCard("Figuras", Sym.shapes) {
+                    SettingSwitch(
+                        "Figuras perfectas",
+                        "Dibuja un círculo, rectángulo, triángulo, línea o flecha y mantén el lápiz quieto medio segundo al final.",
+                        tools.shapesEnabled, onShapesChange,
+                    )
+                    SettingSwitch(
+                        "Rellenar figuras",
+                        "Los círculos, rectángulos y triángulos perfectos se rellenan con su color. " +
+                            "También puedes ponerlo o quitarlo después con el lazo → Relleno.",
+                        tools.shapeFill, onFillChange,
+                    )
+                    if (tools.shapeFill) {
                         Text(
-                            "Dibuja un círculo, rectángulo, triángulo, línea o flecha y mantén el lápiz quieto medio segundo al final.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            "Opacidad del relleno: ${(tools.shapeFillAlpha * 100).roundToInt()} %",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Cuaderno.colors.ink,
                         )
+                        Slider(value = tools.shapeFillAlpha, onValueChange = onFillAlphaChange, valueRange = 0.05f..1f)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Switch(checked = tools.shapesEnabled, onCheckedChange = onShapesChange)
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Rellenar figuras", style = MaterialTheme.typography.labelLarge)
-                        Text(
-                            "Los círculos, rectángulos y triángulos perfectos se rellenan con su color. " +
-                                "También puedes ponerlo o quitarlo después con el lazo → Relleno.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Switch(checked = tools.shapeFill, onCheckedChange = onFillChange)
-                }
-                if (tools.shapeFill) {
-                    Text("Opacidad del relleno: ${(tools.shapeFillAlpha * 100).roundToInt()} %", style = MaterialTheme.typography.labelMedium)
-                    Slider(value = tools.shapeFillAlpha, onValueChange = onFillAlphaChange, valueRange = 0.05f..1f)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Listo") } },
+        confirmButton = { DialogButton(onClick = onDismiss) { Text("Listo") } },
     )
+}
+
+@Composable
+private fun SettingsCard(title: String, symbol: String, content: @Composable ColumnScope.() -> Unit) {
+    val c = Cuaderno.colors
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .glass(RoundedCornerShape(Radii.card), elevation = 0.dp)
+            .padding(Spacing.l),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SymbolIcon(symbol, null, tint = c.accent)
+            Spacer(Modifier.width(Spacing.s))
+            Text(title, style = MaterialTheme.typography.titleMedium, color = c.ink)
+        }
+        Spacer(Modifier.padding(top = Spacing.s))
+        content()
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodySmall, color = Cuaderno.colors.inkMuted)
+}
+
+@Composable
+private fun SettingSwitch(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = Spacing.m)) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = Cuaderno.colors.ink)
+            Hint(hint)
+        }
+        Spacer(Modifier.width(Spacing.m))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
 }

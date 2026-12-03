@@ -23,9 +23,9 @@ enum class PaperType(val label: String) {
 
 /** Colores de papel, con el color de sus líneas y puntos. */
 enum class PaperColor(val label: String, val argb: Int, val lineArgb: Int, val dotArgb: Int) {
-    WHITE("Blanco", 0xFFFFFFFF.toInt(), 0xFFBFD0E3.toInt(), 0xFFA3AFBC.toInt()),
-    CREAM("Crema", 0xFFFBF5E6.toInt(), 0xFFD6C8A8.toInt(), 0xFFB5A88C.toInt()),
-    DARK("Oscuro", 0xFF2A2B2F.toInt(), 0x40FFFFFF, 0x70FFFFFF);
+    WHITE("Blanco", 0xFFFFFFFF.toInt(), 0xFFD0DCE8.toInt(), 0xFFAEB8C3.toInt()),
+    CREAM("Crema", 0xFFFBF6EA.toInt(), 0xFFE2D7BF.toInt(), 0xFFBEB297.toInt()),
+    DARK("Oscuro", 0xFF2A2B2F.toInt(), 0x30FFFFFF, 0x60FFFFFF);
 
     companion object {
         fun from(name: String?): PaperColor = entries.firstOrNull { it.name == name } ?: WHITE
@@ -55,7 +55,7 @@ object PaperRenderer {
             PaperType.BLANK -> {}
             PaperType.LINED -> {
                 paint.color = paper.color.lineArgb
-                paint.strokeWidth = 0.6f
+                paint.strokeWidth = 0.45f
                 var y = LINE_TOP
                 while (y < h - 24f) {
                     canvas.drawLine(0f, y, w, y, paint)
@@ -69,7 +69,7 @@ object PaperRenderer {
                 while (y < h) {
                     var x = DOT_SPACING
                     while (x < w) {
-                        canvas.drawCircle(x, y, 0.75f, paint)
+                        canvas.drawCircle(x, y, 0.65f, paint)
                         x += DOT_SPACING
                     }
                     y += DOT_SPACING
@@ -77,7 +77,7 @@ object PaperRenderer {
             }
             PaperType.GRID -> {
                 paint.color = paper.color.lineArgb
-                paint.strokeWidth = 0.4f
+                paint.strokeWidth = 0.3f
                 var x = GRID_SPACING
                 while (x < w) { canvas.drawLine(x, 0f, x, h, paint); x += GRID_SPACING }
                 var y = GRID_SPACING

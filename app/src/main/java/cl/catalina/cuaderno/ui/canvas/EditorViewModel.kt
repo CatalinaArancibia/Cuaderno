@@ -1162,11 +1162,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** El lápiz volvió a tocar la hoja: se posterga la conversión automática. */
     fun onInkActiveChanged(active: Boolean) {
         inkActive = active
+        _writing.value = active
         if (active) beautifyJob?.cancel()
     }
 
     /** true mientras el lápiz está escribiendo un trazo (no se reemplaza nada en ese momento). */
     private var inkActive = false
+    private val _writing = MutableStateFlow(false)
+    /** Para la interfaz: se atenúa la navegación de páginas mientras se escribe. */
+    val writing: StateFlow<Boolean> = _writing.asStateFlow()
 
     private fun scheduleBeautify() {
         beautifyJob?.cancel()

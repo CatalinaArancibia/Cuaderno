@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassDialog
+import cl.catalina.cuaderno.ui.theme.DialogButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,9 +65,10 @@ fun OutlinePanel(
             .background(Color(0x33000000))
             .clickable(onClick = onClose),
     ) {
-        Surface(
-            tonalElevation = 2.dp,
-            shadowElevation = 12.dp,
+        cl.catalina.cuaderno.ui.theme.GlassSurface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(topEnd = cl.catalina.cuaderno.ui.theme.Radii.dialog, bottomEnd = cl.catalina.cuaderno.ui.theme.Radii.dialog),
+            strong = true,
+            elevation = cl.catalina.cuaderno.ui.theme.Shadows.glassRaised,
             modifier = Modifier
                 .fillMaxHeight()
                 .width(340.dp)
@@ -74,8 +77,8 @@ fun OutlinePanel(
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Esquema", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onAdd) { Text("+ Título") }
-                    TextButton(onClick = onClose) { Text("Cerrar") }
+                    DialogButton(onClick = onAdd) { Text("+ Título") }
+                    DialogButton(onClick = onClose) { Text("Cerrar") }
                 }
                 Text(
                     "Toca un título para ir a su página. Para crear uno desde tu escritura, selecciónala con el lazo → Título.",
@@ -126,7 +129,7 @@ private fun OutlineRow(
                 modifier = Modifier.weight(1f),
             )
             Text(pageNumber?.toString() ?: "—", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = { menu = true }) { Text("⋮") }
+            DialogButton(onClick = { menu = true }) { Text("⋮") }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Editar…") }, onClick = { menu = false; onEdit(item) })
@@ -152,7 +155,7 @@ fun OutlineTitleDialog(
     var level by remember { mutableStateOf(initialLevel) }
     var page by remember { mutableStateOf(initialPage.toString()) }
     val p = page.toIntOrNull()
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (editing) "Editar título" else "Nuevo título") },
         text = {
@@ -174,11 +177,11 @@ fun OutlineTitleDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = title.isNotBlank() && p != null && p in 1..pageCount, onClick = { onSave(title.trim(), level, p!!) }) {
+            DialogButton(enabled = title.isNotBlank() && p != null && p in 1..pageCount, onClick = { onSave(title.trim(), level, p!!) }) {
                 Text("Guardar")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 
@@ -190,7 +193,7 @@ fun LinkDialog(pageCount: Int, currentPage: Int, onCreate: (page: Int?, url: Str
     var url by remember { mutableStateOf("") }
     val p = page.toIntOrNull()
     val ok = if (toPage) p != null && p in 1..pageCount else url.isNotBlank()
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Crear enlace") },
         text = {
@@ -221,8 +224,8 @@ fun LinkDialog(pageCount: Int, currentPage: Int, onCreate: (page: Int?, url: Str
             }
         },
         confirmButton = {
-            TextButton(enabled = ok, onClick = { if (toPage) onCreate(p, null) else onCreate(null, url) }) { Text("Crear") }
+            DialogButton(enabled = ok, onClick = { if (toPage) onCreate(p, null) else onCreate(null, url) }) { Text("Crear") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }

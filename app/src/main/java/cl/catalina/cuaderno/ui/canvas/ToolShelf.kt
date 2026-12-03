@@ -313,17 +313,17 @@ private fun ShelfToolSlot(
 
 /** Botón redondo plano dentro de la repisa (para no poner vidrio sobre vidrio). */
 @Composable
-fun ShelfButton(symbol: String, label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ShelfButton(symbol: String, label: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val c = Cuaderno.colors
     Box(
         modifier
             .size(Sizes.touch)
             .clip(CircleShape)
             .background(if (on) c.accentSoft else Color.Transparent)
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        SymbolIcon(symbol, label, tint = if (on) c.accent else c.ink)
+        SymbolIcon(symbol, label, tint = when { !enabled -> c.inkFaint; on -> c.accent; else -> c.ink })
     }
 }
 

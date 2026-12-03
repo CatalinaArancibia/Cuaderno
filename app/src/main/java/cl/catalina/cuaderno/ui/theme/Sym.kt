@@ -145,4 +145,5 @@ object Sym {
     const val textFieldsAlt = "\uE9F1"
     const val pinchZoomOut = "\uF1FB"
     const val swipeVertical = "\uEB51"
+    const val refresh = "\uE5D5"
 }

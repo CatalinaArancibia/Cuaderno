@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassDialog
+import cl.catalina.cuaderno.ui.theme.DialogButton
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -81,7 +83,7 @@ fun ConvertTextDialog(
 ) {
     var text by remember { mutableStateOf(alternatives.first()) }
     var font by remember { mutableStateOf(initialFont) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text("Convertir a texto") },
         text = {
@@ -113,9 +115,9 @@ fun ConvertTextDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = text.isNotBlank(), onClick = { onConfirm(text, font) }) { Text("Reemplazar") }
+            DialogButton(enabled = text.isNotBlank(), onClick = { onConfirm(text, font) }) { Text("Reemplazar") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 
@@ -135,7 +137,7 @@ fun TextEditDialog(
     var font by remember { mutableStateOf(initialFont) }
     var size by remember { mutableStateOf(initialSize.coerceIn(TEXT_SIZE_RANGE)) }
     var color by remember { mutableStateOf(initialColor) }
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isNew) "Nuevo texto" else "Editar texto") },
         text = {
@@ -175,11 +177,11 @@ fun TextEditDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = !isNew || text.isNotBlank(), onClick = { onSave(text, font, size, color) }) {
+            DialogButton(enabled = !isNew || text.isNotBlank(), onClick = { onSave(text, font, size, color) }) {
                 Text(if (isNew) "Agregar" else "Guardar")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = { DialogButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 
@@ -193,7 +195,7 @@ fun ModelDownloadDialog(
     onDownload: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = { if (!downloading) onDismiss() },
         title = { Text("Reconocimiento de escritura") },
         text = {
@@ -216,18 +218,18 @@ fun ModelDownloadDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = !downloading, onClick = onDownload) {
+            DialogButton(enabled = !downloading, onClick = onDownload) {
                 Text(if (error != null) "Reintentar" else "Descargar")
             }
         },
-        dismissButton = { TextButton(enabled = !downloading, onClick = onDismiss) { Text("Ahora no") } },
+        dismissButton = { DialogButton(enabled = !downloading, onClick = onDismiss) { Text("Ahora no") } },
     )
 }
 
 /** Indicador "Reconociendo…" mientras ML Kit trabaja. */
 @Composable
 fun BusyPill(label: String, modifier: Modifier = Modifier) {
-    Surface(shape = RoundedCornerShape(20.dp), tonalElevation = 3.dp, shadowElevation = 6.dp, modifier = modifier) {
+    GlassPanel("aviso-ocupado", modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.width(18.dp).height(18.dp))
             Spacer(Modifier.width(10.dp))
@@ -243,13 +245,7 @@ fun MessagePill(message: String, onTimeout: () -> Unit, modifier: Modifier = Mod
         delay(2500)
         onTimeout()
     }
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.inverseSurface,
-        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-        shadowElevation = 6.dp,
-        modifier = modifier,
-    ) {
-        Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+    GlassPanel("aviso", modifier) {
+        Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
     }
 }

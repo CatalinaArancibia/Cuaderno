@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassDialog
+import cl.catalina.cuaderno.ui.theme.DialogButton
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.RectF
@@ -49,6 +51,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.geometry.Rect
+import cl.catalina.cuaderno.ui.theme.glass
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import cl.catalina.cuaderno.ui.theme.GlassIconButton
@@ -525,21 +530,19 @@ fun EditorScreen(
         val mr = magRect
         if (magOn && mr != null) {
             val dens = androidx.compose.ui.platform.LocalDensity.current
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                tonalElevation = 3.dp,
-                shadowElevation = 4.dp,
-                modifier = Modifier
+            GlassPanel(
+                "lupa",
+                Modifier
                     .align(Alignment.TopEnd)
-                    .offset { androidx.compose.ui.unit.IntOffset(-(with(dens) { 16.dp.roundToPx() }), (mr.top - with(dens) { 52.dp.toPx() }).toInt()) },
+                    .offset { androidx.compose.ui.unit.IntOffset(-(with(dens) { 16.dp.roundToPx() }), (mr.top - with(dens) { 56.dp.toPx() }).toInt()) },
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { view.magnifierStep(-1) }) { Text("◀") }
-                    TextButton(onClick = { view.magnifierStep(1) }) { Text("▶") }
-                    TextButton(onClick = { view.magnifierNewLine() }) { Text("↵ Línea") }
-                    TextButton(onClick = { view.magnifierZoom(1f / 1.25f) }) { Text("−") }
-                    TextButton(onClick = { view.magnifierZoom(1.25f) }) { Text("+") }
-                    TextButton(onClick = { magOn = false }) { Text("Cerrar") }
+                    DialogButton(onClick = { view.magnifierStep(-1) }) { Text("◀") }
+                    DialogButton(onClick = { view.magnifierStep(1) }) { Text("▶") }
+                    DialogButton(onClick = { view.magnifierNewLine() }) { Text("↵ Línea") }
+                    DialogButton(onClick = { view.magnifierZoom(1f / 1.25f) }) { Text("−") }
+                    DialogButton(onClick = { view.magnifierZoom(1.25f) }) { Text("+") }
+                    DialogButton(onClick = { magOn = false }) { Text("Cerrar") }
                 }
             }
         }
@@ -572,10 +575,15 @@ fun EditorScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         )
 
+        val writing by vm.writing.collectAsState()
+        var dimNav by remember { mutableStateOf(false) }
+        LaunchedEffect(writing) {
+            if (writing) dimNav = true else { kotlinx.coroutines.delay(900); dimNav = false }
+        }
         if (!barsHidden && !magOn) PageBar(
-            title = nb.notebook?.name.orEmpty(),
             pageIndex = nb.pageIndex,
             pageCount = nb.pageCount,
+            dimmed = dimNav,
             onOpenPages = { showPages = true },
             onPrevious = vm::previousPage,
             onNext = vm::nextPage,
@@ -782,67 +790,61 @@ fun EditorScreen(
         )
     }
     if (confirmDeletePage) {
-        AlertDialog(
+        GlassDialog(
             onDismissRequest = { confirmDeletePage = false },
             title = { Text("¿Eliminar esta página?") },
             text = { Text("Se eliminará la página ${nb.pageIndex + 1} con todo su contenido.") },
             confirmButton = {
-                TextButton(onClick = { vm.deleteCurrentPage(); confirmDeletePage = false }) { Text("Eliminar") }
+                DialogButton(onClick = { vm.deleteCurrentPage(); confirmDeletePage = false }) { Text("Eliminar") }
             },
-            dismissButton = { TextButton(onClick = { confirmDeletePage = false }) { Text("Cancelar") } },
+            dismissButton = { DialogButton(onClick = { confirmDeletePage = false }) { Text("Cancelar") } },
         )
     }
 }
 
 /** Píldora inferior: nombre del cuaderno, página actual y navegación. */
+/**
+ * Navegación de páginas: píldora de vidrio "‹ 1 / 2 ›" y "+". Tocar el número abre las miniaturas.
+ * Mientras se escribe se atenúa al 40 % (y deja de registrar su zona de vidrio).
+ */
 @Composable
 private fun PageBar(
-    title: String,
     pageIndex: Int,
     pageCount: Int,
+    dimmed: Boolean,
     onOpenPages: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onAddPage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
-        tonalElevation = 3.dp,
-        shadowElevation = 4.dp,
+    val c = cl.catalina.cuaderno.ui.theme.Cuaderno.colors
+    val alpha by androidx.compose.animation.core.animateFloatAsState(
+        if (dimmed) 0.4f else 1f, cl.catalina.cuaderno.ui.theme.Motion.long(), label = "atenuar",
+    )
+    val regions = LocalGlassRegions.current
+    val shape = RoundedCornerShape(cl.catalina.cuaderno.ui.theme.Radii.bar)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .graphicsLayer { this.alpha = alpha }
+            .then(if (regions != null && !dimmed) Modifier.glassRegion(regions, "paginas", cl.catalina.cuaderno.ui.theme.Radii.bar) else Modifier)
+            .glass(shape)
+            .padding(horizontal = cl.catalina.cuaderno.ui.theme.Spacing.xs),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-            IconButton(onClick = onPrevious, enabled = pageIndex > 0) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Página anterior")
-            }
-            // Tocar el nombre o el número de página abre las miniaturas.
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .pointerInput(Unit) { detectTapGestures { onOpenPages() } }
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 220.dp),
-                )
-                Text(
-                    if (pageCount == 0) "…" else "${pageIndex + 1} / $pageCount",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = onNext, enabled = pageIndex < pageCount - 1) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Página siguiente")
-            }
-            VerticalDivider(Modifier.height(24.dp))
-            IconButton(onClick = onAddPage) { Icon(Icons.Filled.Add, "Agregar página") }
-        }
+        ShelfButton(Sym.chevronLeft, "Página anterior", false, onPrevious, enabled = pageIndex > 0)
+        Text(
+            if (pageCount == 0) "…" else "${pageIndex + 1} / $pageCount",
+            style = MaterialTheme.typography.labelLarge,
+            color = c.ink,
+            modifier = Modifier
+                .clip(RoundedCornerShape(cl.catalina.cuaderno.ui.theme.Radii.small))
+                .clickable(onClickLabel = "Ver miniaturas", onClick = onOpenPages)
+                .padding(horizontal = cl.catalina.cuaderno.ui.theme.Spacing.s, vertical = cl.catalina.cuaderno.ui.theme.Spacing.m),
+        )
+        ShelfButton(Sym.chevronRight, "Página siguiente", false, onNext, enabled = pageIndex < pageCount - 1)
+        Box(Modifier.height(24.dp).width(cl.catalina.cuaderno.ui.theme.Sizes.border).background(c.glassEdgeBottom))
+        ShelfButton(Sym.add, "Agregar página", false, onAddPage)
     }
 }
 

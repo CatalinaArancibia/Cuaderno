@@ -77,10 +77,15 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     val log = remember { InputLogView() }
     LaunchedEffect(Unit) {
         var seenLog = -1L
+        var seenLatency = -1L
         while (true) {
             if (InputLog.version != seenLog) {
                 seenLog = InputLog.version
                 log.lines = InputLog.snapshot()
+            }
+            if (cl.catalina.cuaderno.input.LatencyMeter.version != seenLatency) {
+                seenLatency = cl.catalina.cuaderno.input.LatencyMeter.version
+                log.latencies = cl.catalina.cuaderno.input.LatencyMeter.snapshot()
             }
             delay(100)
         }
@@ -92,12 +97,12 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                 title = { Text("Diagnóstico del lápiz") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+                        cl.catalina.cuaderno.ui.theme.SymbolIcon(cl.catalina.cuaderno.ui.theme.Sym.arrowBack, "Volver")
                     }
                 },
                 actions = {
                     IconButton(onClick = state::clearTrail) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Limpiar rastro")
+                        cl.catalina.cuaderno.ui.theme.SymbolIcon(cl.catalina.cuaderno.ui.theme.Sym.refresh, "Limpiar rastro")
                     }
                 },
             )
@@ -187,6 +192,8 @@ private fun InfoPanel(state: DiagnosticsState, log: InputLogView, modifier: Modi
             .verticalScroll(rememberScrollState())
             .padding(12.dp),
     ) {
+        LatencySection(log, mono)
+        Spacer(Modifier.height(8.dp))
         Section("Evento")
         if (snap == null) {
             Text("Esperando eventos…", style = mono)
@@ -236,6 +243,40 @@ private fun InfoPanel(state: DiagnosticsState, log: InputLogView, modifier: Modi
 /** Lo que la pantalla muestra de [InputLog], copiado cada 100 ms como máximo. */
 private class InputLogView {
     var lines by mutableStateOf<List<String>>(emptyList())
+    var latencies by mutableStateOf<List<cl.catalina.cuaderno.input.LatencyMeter.Latency>>(emptyList())
+}
+
+@Composable
+private fun LatencySection(log: InputLogView, mono: androidx.compose.ui.text.TextStyle) {
+    Section("Latencia del lápiz (medida en el editor)")
+    val list = log.latencies
+    val last = list.lastOrNull()
+    if (last == null) {
+        Text(
+            "Escribe unos trazos en un cuaderno y vuelve aquí.\n" +
+                "Mide desde que el lápiz toca la pantalla (eventTime del DOWN) hasta el primer dibujo " +
+                "del lienzo que ya muestra ese punto. Antes del rediseño: 8–24 ms.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    } else {
+        Text(
+            "latencia del primer punto: ${last.totalMs} ms",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (last.totalMs > 50) EraserColor else FingerColor,
+        )
+        val recent = list.takeLast(10)
+        Text(
+            buildString {
+                appendLine("  entrega del sistema (toque → app): ${last.deliveryMs} ms")
+                appendLine("  dentro de la app (app → dibujo):   ${last.appMs} ms")
+                appendLine("últimos ${recent.size}: promedio ${recent.map { it.totalMs }.average().toLong()} ms · mín ${recent.minOf { it.totalMs }} · máx ${recent.maxOf { it.totalMs }} ms")
+                append("detalle (ms, el último a la derecha): ${recent.joinToString(" ") { it.totalMs.toString() }}")
+            },
+            style = mono,
+        )
+    }
+    TextButton(onClick = cl.catalina.cuaderno.input.LatencyMeter::clear) { Text("Reiniciar mediciones") }
 }
 
 @Composable
