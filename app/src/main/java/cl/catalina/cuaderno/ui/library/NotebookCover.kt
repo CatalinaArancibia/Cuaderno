@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -24,7 +25,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import cl.catalina.cuaderno.ui.theme.Cuaderno
+import cl.catalina.cuaderno.ui.theme.Radii
+import cl.catalina.cuaderno.ui.theme.Shadows
 import cl.catalina.cuaderno.CuadernoApplication
 import cl.catalina.cuaderno.data.Cover
 import cl.catalina.cuaderno.data.CoverPattern
@@ -35,13 +40,18 @@ import kotlin.math.max
 import kotlin.math.sin
 
 /**
- * Portada de un cuaderno: color con patrón dibujado en código, o imagen propia.
- * Siempre lleva un "lomo" más oscuro a la izquierda para que parezca un cuaderno.
+ * Portada de un cuaderno con aspecto físico: color con patrón dibujado en código (o imagen propia),
+ * lomo a la izquierda con relieve y sombra interna, esquinas derechas redondeadas, un brillo suave
+ * y una sombra difusa debajo ([elevation]).
  */
 @Composable
-fun NotebookCover(cover: Cover, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 10.dp, bottomEnd = 10.dp)
-    Box(modifier.shadow(4.dp, shape).clip(shape)) {
+fun NotebookCover(cover: Cover, modifier: Modifier = Modifier, elevation: Dp = Shadows.card) {
+    val shape = RoundedCornerShape(
+        topStart = Radii.coverSpine, bottomStart = Radii.coverSpine,
+        topEnd = Radii.coverEdge, bottomEnd = Radii.coverEdge,
+    )
+    val shadowColor = Cuaderno.colors.shadow
+    Box(modifier.shadow(elevation, shape, ambientColor = shadowColor, spotColor = shadowColor).clip(shape)) {
         val image = cover.imageFile?.let { rememberCoverBitmap(it) }
         if (image != null) {
             Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -51,12 +61,47 @@ fun NotebookCover(cover: Cover, modifier: Modifier = Modifier) {
                 drawRect(Color(cover.color))
                 drawPattern(cover.pattern)
             }
-            // Lomo
-            val spine = size.width * 0.08f
-            drawRect(Color.Black.copy(alpha = 0.22f), size = Size(spine, size.height))
-            drawRect(Color.White.copy(alpha = 0.18f), topLeft = Offset(spine, 0f), size = Size(1.dp.toPx(), size.height))
+            drawSpineAndLight()
         }
     }
+}
+
+/** Lomo con relieve (sombra interna y brillo), brillo de la tapa y sombra del borde derecho. */
+private fun DrawScope.drawSpineAndLight() {
+    val spine = size.width * 0.1f
+    // Lomo: más oscuro en el borde, se aclara hacia la unión con la tapa (relieve).
+    drawRect(
+        Brush.horizontalGradient(
+            0f to Color.Black.copy(alpha = 0.34f),
+            0.45f to Color.Black.copy(alpha = 0.12f),
+            1f to Color.Black.copy(alpha = 0.22f),
+            endX = spine,
+        ),
+        size = Size(spine, size.height),
+    )
+    // Brillo del canto del lomo.
+    drawRect(Color.White.copy(alpha = 0.16f), topLeft = Offset(spine * 0.28f, 0f), size = Size(1.dp.toPx(), size.height))
+    // Hendidura entre lomo y tapa: sombra interna + línea de luz.
+    drawRect(
+        Brush.horizontalGradient(
+            listOf(Color.Black.copy(alpha = 0.28f), Color.Transparent),
+            startX = spine, endX = spine + 6.dp.toPx(),
+        ),
+        topLeft = Offset(spine, 0f), size = Size(6.dp.toPx(), size.height),
+    )
+    drawRect(Color.White.copy(alpha = 0.22f), topLeft = Offset(spine + 1.dp.toPx(), 0f), size = Size(1.dp.toPx(), size.height))
+    // Brillo suave de la tapa (luz desde arriba a la izquierda) y sombra del borde derecho.
+    drawRect(
+        Brush.linearGradient(
+            listOf(Color.White.copy(alpha = 0.14f), Color.Transparent, Color.Black.copy(alpha = 0.08f)),
+            start = Offset(spine, 0f), end = Offset(size.width, size.height),
+        ),
+        topLeft = Offset(spine, 0f), size = Size(size.width - spine, size.height),
+    )
+    drawRect(
+        Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.12f)), startX = size.width - 5.dp.toPx(), endX = size.width),
+        topLeft = Offset(size.width - 5.dp.toPx(), 0f), size = Size(5.dp.toPx(), size.height),
+    )
 }
 
 private fun DrawScope.drawPattern(pattern: CoverPattern) {

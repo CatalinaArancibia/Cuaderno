@@ -118,8 +118,17 @@ Referencia funcional solamente: NO uses ni descompiles código de otras apps. To
 - Extraer texto de imágenes y PDFs escaneados con ML Kit Text Recognition (modelo latino incluido en la app, sin descarga), para copiar el texto y para incluirlo en la búsqueda global.
 
 ## Diseño
-- Interfaz limpia, inspirada en cuadernos de papel. Barra de herramientas flotante y compacta, que se puede ocultar para escribir a pantalla completa.
-- Tema claro y oscuro. Optimizada para tablet en horizontal y vertical.
+- Interfaz limpia, moderna y translúcida: "vidrio esmerilado" suave sobre papel cálido. Tema claro y oscuro. Optimizada para tablet en horizontal y vertical. Referencias (solo inspiración, todo se dibuja desde cero): docs/referencias/.
+- SISTEMA DE DISEÑO en ui/theme (respetarlo en toda pantalla nueva):
+  - Tokens.kt: `Cuaderno.colors` (paper, glass, glassStrong, glassFallback, borde de luz glassEdgeTop/Bottom, shadow, ink/inkMuted/inkFaint, primarySolid, accent, danger, desk), `Radii` (barras 30, diálogos 28, menús 20, tarjetas 18, página 3 dp), `Spacing` (4-8-12-16-24-32-48), `Sizes` (blanco táctil mínimo 48 dp, botón de ícono 44 dp, ícono 22 dp), `Shadows`, `Motion` (150/200/250 ms, curva estándar, sin rebotes). NINGÚN color o tamaño fijo en las pantallas (salvo colores de tinta/papel del lienzo, que son datos del usuario).
+  - Claro: papel #F7F4EE, vidrio blanco al 65 %, borde blanco 60 % arriba y gris suave abajo, sombra cálida difusa. Oscuro: vidrio grafito translúcido sobre #1C1D21.
+  - Type.kt: Inter (variable) para la interfaz; Playfair Display (serif) SOLO para títulos grandes (`TitleSerif`, display/headlineLarge).
+  - Íconos: SOLO Material Symbols Rounded grosor 300 (`SymbolIcon(Sym.x)`; fuente recortada, ver docs/FUENTES.md para agregar íconos). No usar `Icons.*` de Material ni mezclar estilos.
+  - Glass.kt: `Modifier.glass(shape, haze?, strong?)`, `GlassSurface`, `GlassIconButton` (círculo), `GlassPillButton` (secundario), `PrimaryButton` (oscuro sólido), `GlassMenu`/`GlassMenuItem`, `CountBadge`, `Modifier.paperBackground(dots)`.
+  - Desenfoque: Haze 1.1.1 SOLO en la biblioteca (Compose). En el editor el lienzo es una View nativa bajo Compose, así que Haze no lo ve: el desenfoque detrás de la repisa lo dibuja el propio lienzo (copia reducida y desenfocada de su caché, congelada mientras se escribe). Diálogos: desenfoque de ventana nativo (Android 12+). API < 31: vidrio más opaco sin desenfoque (`glassFallback`).
+  - Rendimiento: nunca aplicar blur al lienzo mientras se dibuja.
+- Biblioteca: título serif "Mis cuadernos", buscador píldora de vidrio que se fija arriba al desplazar, acciones de vidrio a la derecha, categorías con contador y flecha animada, tarjetas de cuaderno A4 con lomo en relieve (escala 1,03 al presionar), fecha de modificación, botón flotante "Nuevo cuaderno" de vidrio, fondo con puntos opcional (⋮).
+- Editor (pasos 2 y 3 del rediseño): repisa flotante de vidrio centrada arriba con las herramientas dibujadas como objetos (la activa sube 8 dp), herramientas secundarias en un panel de vidrio, panel de grosor/paleta al tocar de nuevo la herramienta, repisa ocultable (píldora) y anclable arriba o a la izquierda, navegación de páginas en píldora que se atenúa al 40 % mientras se escribe, página con sombra suave y esquinas de 3 dp, todos los menús/diálogos/paneles en vidrio.
 
 ## Reglas de trabajo
 - Trabaja en FASES y DETENTE al terminar cada una para que yo compile y pruebe en la tablet. No avances hasta que te diga "siguiente fase".
@@ -174,3 +183,4 @@ Referencia funcional solamente: NO uses ni descompiles código de otras apps. To
 - Imágenes (Fase 10): ImageElement (archivo en files/images/, x, y, ancho, alto, rotación alrededor de la esquina superior izquierda; va en la capa de abajo, bajo la tinta). Se copian reducidas a 2048 px (PNG si tienen transparencia, si no JPEG). ImageCache las decodifica en segundo plano (recuadro gris mientras tanto). Se insertan con el Photo Picker o "Pegar imagen del portapapeles" (menú ⋮), quedan seleccionadas para mover/tamaño/rotar; tocar una imagen con el lazo la selecciona. El borrador circular NO borra imágenes (sí el de lazo). Al iniciar la app se borran los archivos de imagen sin uso con más de 1 h.
 - Texto con teclado (Fase 10): herramienta "T" (ToolSelection.TEXT): tocar un lugar vacío abre "Nuevo texto" (teclado, fuente, tamaño 18 pt, color de la tinta actual); tocar un texto existente lo edita.
 - Pendientes: prueba en la tablet de las fases 10 a 19 (Catalina avisa lo que falle).
+- Rediseño visual (vidrio): paso 1 (sistema de diseño + biblioteca) HECHO; pendientes paso 2 (repisa del editor + paneles) y paso 3 (navegación de páginas, diálogos, ajustes, tema oscuro, pulido y volver a medir la latencia del primer punto).

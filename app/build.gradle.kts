@@ -64,6 +64,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.mlkit.digital.ink)
     implementation(libs.mlkit.text.recognition)
+    implementation(libs.haze)
     implementation(libs.androidx.work.runtime.ktx)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

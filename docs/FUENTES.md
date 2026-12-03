@@ -31,3 +31,29 @@ sus licencias están en `app/src/main/assets/licencias/` (la OFL exige incluirla
 
 **Importante:** la clave (`"amatic_sc"`) se guarda en la base de datos junto a cada bloque de texto.
 No la cambies ni la borres después de usarla; si una clave desaparece, esos textos se muestran con Caveat.
+
+## Fuentes de la interfaz (rediseño "vidrio")
+
+Estas no aparecen en los selectores de texto: son de la interfaz y se usan desde `ui/theme/`.
+
+| Archivo | Fuente | Uso | Licencia |
+|---|---|---|---|
+| `inter.ttf` | Inter (variable, todos los grosores) | toda la interfaz (`InterFamily`) | OFL (`assets/licencias/OFL-inter.txt`) |
+| `playfair_display.ttf` | Playfair Display (variable) | solo títulos grandes (`SerifFamily`, `TitleSerif`) | OFL (`assets/licencias/OFL-playfairdisplay.txt`) |
+| `symbols_rounded.ttf` | Material Symbols Rounded, recortada | íconos (`Sym` + `SymbolIcon`) | Apache 2.0 (`assets/licencias/APACHE-material-symbols.txt`) |
+
+### Agregar un ícono
+
+La fuente de íconos original pesa 15 MB, así que se guarda recortada (solo los íconos usados,
+grosor 300 fijo, conserva el eje FILL de relleno). Para sumar uno:
+
+1. Busca su nombre en fonts.google.com/icons (estilo Rounded), p. ej. `calendar_month`.
+2. Agrégalo a `docs/fuentes/symbols.txt`.
+3. Descarga la fuente completa y su lista de códigos (una sola vez):
+   `MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf` y `.codepoints` desde
+   github.com/google/material-design-icons/tree/master/variablefont.
+4. Con Python y `pip install fonttools`, ejecuta desde la raíz del proyecto:
+   ```
+   python docs/fuentes/make_symbols.py RUTA/MaterialSymbolsRounded[...].ttf RUTA/MaterialSymbolsRounded[...].codepoints app/src/main/res/font/symbols_rounded.ttf app/src/main/java/cl/catalina/cuaderno/ui/theme/Sym.kt docs/fuentes/symbols.txt
+   ```
+   Esto regenera la fuente y `Sym.kt` (p. ej. `Sym.calendarMonth`).

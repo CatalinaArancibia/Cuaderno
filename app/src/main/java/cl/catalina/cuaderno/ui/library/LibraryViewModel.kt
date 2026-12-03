@@ -197,6 +197,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setQuery(q: String) { query.value = q }
 
+    /** Textura de puntos del fondo de la biblioteca (preferencia guardada). */
+    private val uiPrefs = app.getSharedPreferences("interfaz", android.content.Context.MODE_PRIVATE)
+    private val _paperDots = MutableStateFlow(uiPrefs.getBoolean("puntosBiblioteca", true))
+    val paperDots: StateFlow<Boolean> = _paperDots
+
+    fun togglePaperDots() {
+        val v = !_paperDots.value
+        _paperDots.value = v
+        uiPrefs.edit().putBoolean("puntosBiblioteca", v).apply()
+    }
+
     // Categorías
     fun createCategory(name: String, parentId: Long? = null) = launch { repo.createCategory(name, parentId) }
     fun renameCategory(id: Long, name: String) = launch { repo.renameCategory(id, name) }

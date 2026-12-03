@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Tema oscuro: la mesa es oscura y la hoja conserva su color de papel. -->
-    <color name="fondo_ventana">#FF1A1B1D</color>
+    <color name="fondo_ventana">#FF1C1D21</color>
     <color name="mesa">#FF121315</color>
 </resources>

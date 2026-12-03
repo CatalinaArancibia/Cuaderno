@@ -126,7 +126,7 @@ private fun CoverPicker(
         }
     }
     Row {
-        NotebookCover(cover, Modifier.size(width = 96.dp, height = 128.dp))
+        NotebookCover(cover, Modifier.size(width = 96.dp, height = 136.dp))
         Spacer(Modifier.width(16.dp))
         Column {
             Text("Color", style = MaterialTheme.typography.labelLarge)
