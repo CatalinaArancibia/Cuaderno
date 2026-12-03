@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno
 
+import android.content.Context
 import android.os.Bundle
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
@@ -17,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import cl.catalina.cuaderno.input.InputLog
 import cl.catalina.cuaderno.input.PalmRejection
 import cl.catalina.cuaderno.input.StylusInput
 import cl.catalina.cuaderno.ui.canvas.EditorScreen
@@ -47,7 +49,10 @@ class MainActivity : ComponentActivity() {
         setContentView(
             FrameLayout(this).apply {
                 addView(canvas, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(ui, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                addView(
+                    ComposeTouchProbe(this@MainActivity).apply { addView(ui, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) },
+                    FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT),
+                )
             },
         )
     }
@@ -106,3 +111,23 @@ fun AppRoot() {
 }
 
 private const val NO_NOTEBOOK = -1L
+
+/**
+ * Diagnóstico temporal: envuelve la capa de Compose y anota en el registro (InputLog) cada toque
+ * que Compose se queda o rechaza. Si Compose se queda un toque, Android le sigue mandando a Compose
+ * los punteros que lleguen después (por ejemplo, el lápiz) en vez de al lienzo que está debajo.
+ */
+private class ComposeTouchProbe(context: Context) : FrameLayout(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(ev)
+        val a = ev.actionMasked
+        if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
+            InputLog.canvas(ev.eventTime) {
+                val i = ev.actionIndex
+                "Compose ${if (handled) "SE QUEDÓ" else "no tomó"} ${MotionEvent.actionToString(a).removePrefix("ACTION_")}" +
+                    " id=${ev.getPointerId(i)} ${InputLog.tool(ev.getToolType(i))}"
+            }
+        }
+        return handled
+    }
+}
