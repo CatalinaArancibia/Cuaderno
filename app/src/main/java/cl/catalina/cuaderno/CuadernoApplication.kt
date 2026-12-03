@@ -5,6 +5,7 @@ import cl.catalina.cuaderno.data.NotebookRepository
 import cl.catalina.cuaderno.data.db.CuadernoDatabase
 import cl.catalina.cuaderno.ink.FontCatalog
 import cl.catalina.cuaderno.recognition.HandwritingRecognizer
+import cl.catalina.cuaderno.search.IndexWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,5 +30,7 @@ class CuadernoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         FontCatalog.init(this)
+        // Indexa lo que haya quedado pendiente (p. ej., páginas editadas antes de cerrar la app).
+        IndexWorker.schedule(this, delaySeconds = 10)
     }
 }

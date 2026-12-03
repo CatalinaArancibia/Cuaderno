@@ -9,6 +9,8 @@ import cl.catalina.cuaderno.data.db.PageEntity
 import cl.catalina.cuaderno.editor.ElementClipboard
 import cl.catalina.cuaderno.editor.ElementTransform
 import cl.catalina.cuaderno.editor.UndoHistory
+import cl.catalina.cuaderno.search.IndexWorker
+import android.graphics.RectF
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.TextElement
 import cl.catalina.cuaderno.recognition.InkLine
@@ -110,6 +112,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val beautifyPending = LinkedHashSet<Long>()
     private var beautifyJob: Job? = null
 
+    /** Renglones resaltados (en coordenadas de página) al abrir un resultado de búsqueda. */
+    private val _highlights = MutableStateFlow<List<RectF>>(emptyList())
+    val highlights: StateFlow<List<RectF>> = _highlights.asStateFlow()
+    private var highlightPageId: Long? = null
+    private var highlightQuery = ""
+
     /** Contenido del portapapeles interno (compartido entre páginas y cuadernos). */
     val clipboard: StateFlow<List<PageElement>> = ElementClipboard.content
 
@@ -129,10 +137,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ cuaderno y páginas
 
-    fun open(id: Long) {
-        if (notebookId == id) return
+    /**
+     * Abre un cuaderno. Con [startPageId] va a esa página (resultado de búsqueda) y resalta los
+     * renglones que contienen [highlightQuery].
+     */
+    fun open(id: Long, startPageId: Long? = null, highlightQuery: String = "") {
+        if (startPageId != null && highlightQuery.isNotBlank()) {
+            highlightPageId = startPageId
+            this.highlightQuery = highlightQuery
+        }
+        if (notebookId == id) {
+            if (startPageId == currentPageId && startPageId != null) updateHighlights(startPageId)
+            else if (startPageId != null) selectWhenAvailable(startPageId)
+            return
+        }
         close()
+        if (startPageId != null && highlightQuery.isNotBlank()) {
+            highlightPageId = startPageId
+            this.highlightQuery = highlightQuery
+        }
         notebookId = id
+        pendingSelectPageId = startPageId
         openJob = viewModelScope.launch {
             val first = repo.notebookFlow(id).first() ?: return@launch
             launch {
@@ -162,6 +187,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun close() {
+        if (notebookId != null) IndexWorker.schedule(getApplication())
+        dismissHighlights()
         openJob?.cancel()
         loadJob?.cancel()
         histories.clear()
@@ -182,7 +209,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         publishPaper()
         val page = pages[index]
         if (page.id == currentPageId) return
+        // Al dejar una página se pide actualizar el índice de búsqueda (en segundo plano).
+        if (currentPageId != null) IndexWorker.schedule(getApplication())
         currentPageId = page.id
+        updateHighlights(page.id)
         _selection.value = emptySet()
         cancelBeautify()
         notebookId?.let { repo.setLastPage(it, index) }
@@ -466,6 +496,27 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         updateTools { it.copy(allowFingerDrawing = allow) }
     }
 
+    // ------------------------------------------------------------------ resaltado de búsqueda
+
+    private fun updateHighlights(pageId: Long) {
+        if (pageId != highlightPageId) {
+            dismissHighlights()
+            return
+        }
+        val q = highlightQuery
+        viewModelScope.launch {
+            val rects = repo.highlightRects(pageId, q)
+            if (currentPageId == pageId) _highlights.value = rects
+        }
+    }
+
+    /** Se quita el resaltado (al tocar la página o cambiar de página). Es de un solo uso. */
+    fun dismissHighlights() {
+        highlightPageId = null
+        highlightQuery = ""
+        if (_highlights.value.isNotEmpty()) _highlights.value = emptyList()
+    }
+
     // ------------------------------------------------------------------ escritura → texto (ML Kit)
 
     /** Ejecuta [action] si el modelo ya está; si no, pide permiso para descargarlo primero. */
@@ -486,6 +537,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 recognizer.downloadModel()
                 _recognition.update { it.copy(askDownload = false, downloading = false) }
+                IndexWorker.schedule(getApplication(), delaySeconds = 0) // ahora se puede indexar la escritura
                 afterDownload?.invoke()
                 afterDownload = null
             } catch (e: CancellationException) {

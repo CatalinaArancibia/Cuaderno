@@ -10,6 +10,13 @@ import cl.catalina.cuaderno.data.CoverPattern
 import cl.catalina.cuaderno.data.db.CategoryEntity
 import cl.catalina.cuaderno.data.db.NotebookEntity
 import cl.catalina.cuaderno.ink.PaperSpec
+import cl.catalina.cuaderno.search.IndexWorker
+import cl.catalina.cuaderno.search.SearchResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +34,18 @@ data class LibraryUiState(
     val loaded: Boolean = false,
 )
 
+/** Búsqueda dentro de las notas (escritura reconocida y bloques de texto). */
+data class ContentSearchState(
+    val results: List<SearchResult> = emptyList(),
+    val searching: Boolean = false,
+    /** Páginas que aún faltan por indexar. */
+    val pending: Int = 0,
+    /** ¿Está el modelo de escritura? (sin él solo se busca en los bloques de texto). */
+    val modelReady: Boolean = true,
+    val downloading: Boolean = false,
+    val downloadError: String? = null,
+)
+
 fun NotebookEntity.cover(): Cover = Cover(
     color = coverColor,
     pattern = CoverPattern.entries.firstOrNull { it.name == coverPattern } ?: CoverPattern.NONE,
@@ -37,7 +56,11 @@ fun NotebookEntity.cover(): Cover = Cover(
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = (app as CuadernoApplication).repository
+    private val recognizer = (app as CuadernoApplication).recognizer
     private val query = MutableStateFlow("")
+
+    private val _content = MutableStateFlow(ContentSearchState())
+    val content: StateFlow<ContentSearchState> = _content
 
     val state: StateFlow<LibraryUiState> =
         combine(repo.categories, repo.notebooks, query) { cats, notebooks, q ->
@@ -53,6 +76,41 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch { repo.seedIfNeeded() }
+        viewModelScope.launch {
+            val ready = runCatching { recognizer.isModelDownloaded() }.getOrDefault(false)
+            _content.update { it.copy(modelReady = ready) }
+        }
+        viewModelScope.launch { repo.pendingIndexCount.collect { n -> _content.update { it.copy(pending = n) } } }
+        // Busca en las notas mientras se escribe (con una pequeña pausa para no buscar letra por letra).
+        viewModelScope.launch {
+            @OptIn(FlowPreview::class)
+            query.debounce(250).collectLatest { q ->
+                if (q.isBlank()) {
+                    _content.update { it.copy(results = emptyList(), searching = false) }
+                    return@collectLatest
+                }
+                _content.update { it.copy(searching = true) }
+                val results = runCatching { repo.search(q) }.getOrDefault(emptyList())
+                _content.update { it.copy(results = results, searching = false) }
+            }
+        }
+    }
+
+    /** Descarga el modelo de escritura y reindexa las páginas con tinta. */
+    fun downloadModel() {
+        if (_content.value.downloading) return
+        _content.update { it.copy(downloading = true, downloadError = null) }
+        viewModelScope.launch {
+            try {
+                recognizer.downloadModel()
+                _content.update { it.copy(downloading = false, modelReady = true) }
+                IndexWorker.schedule(getApplication(), delaySeconds = 0)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _content.update { it.copy(downloading = false, downloadError = "No se pudo descargar. Revisa la conexión.") }
+            }
+        }
     }
 
     fun setQuery(q: String) { query.value = q }

@@ -67,11 +67,19 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun EditorScreen(
     notebookId: Long,
+    startPageId: Long?,
+    highlightQuery: String,
+    onStartConsumed: () -> Unit,
     onBack: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     vm: EditorViewModel = viewModel(),
 ) {
-    LaunchedEffect(notebookId) { vm.open(notebookId) }
+    LaunchedEffect(notebookId, startPageId) {
+        vm.open(notebookId, startPageId, highlightQuery)
+        // Se usa una sola vez: así, al rotar la pantalla no vuelve a saltar a esa página.
+        if (startPageId != null) onStartConsumed()
+    }
+    val highlights by vm.highlights.collectAsState()
     val close = {
         vm.close()
         onBack()
@@ -105,6 +113,7 @@ fun EditorScreen(
                     onSelectionRect = { selectionRect = it }
                     onPenDown = vm::onPenDown
                     onTextTapped = { editingTextId = it }
+                    onHighlightsDismissed = vm::dismissHighlights
                 }.also { drawingView = it }
             },
             update = { view ->
@@ -121,6 +130,7 @@ fun EditorScreen(
                 view.setPaper(nb.paper)
                 view.setElements(page.elements)
                 view.setSelection(selectedIds)
+                view.setHighlights(highlights)
             },
             modifier = Modifier.fillMaxSize(),
         )

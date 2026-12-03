@@ -1,6 +1,8 @@
 package cl.catalina.cuaderno.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Fts4
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -108,4 +110,44 @@ class ElementEntity(
     val pageId: Long,
     val type: String,
     val data: ByteArray,
+)
+
+/**
+ * Índice de búsqueda de una página (Fase 8): el texto reconocido de la escritura a mano y de los
+ * bloques de texto, con el rectángulo de cada línea para resaltarla al abrir un resultado.
+ */
+@Entity(
+    tableName = "page_index",
+    foreignKeys = [
+        ForeignKey(
+            entity = PageEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pageId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+class PageIndexEntity(
+    @PrimaryKey val pageId: Long,
+    /** El updatedAt de la página cuando se indexó (si la página cambia después, se reindexa). */
+    val indexedAt: Long,
+    /** ¿Se reconoció la escritura? (false si aún no estaba el modelo de ML Kit). */
+    val withHandwriting: Boolean,
+    /** ¿La página tiene trazos de tinta? (para reindexarla cuando llegue el modelo). */
+    val hasInk: Boolean,
+    /** Texto para mostrar en los resultados (una línea por renglón). */
+    val text: String,
+    /** Renglones con su rectángulo (formato binario de IndexCodec). */
+    val regions: ByteArray,
+)
+
+/**
+ * Tabla de búsqueda de texto completo (FTS4 de SQLite). rowid = id de la página.
+ * Guarda el texto "normalizado" (minúsculas, sin tildes) para que "camion" encuentre "Camión".
+ */
+@Fts4
+@Entity(tableName = "page_text_fts")
+class PageTextFts(
+    @PrimaryKey @ColumnInfo(name = "rowid") val rowId: Long,
+    val normalized: String,
 )

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * La base de datos de la app (un archivo SQLite en el almacenamiento interno).
@@ -13,14 +15,18 @@ import androidx.room.RoomDatabase
  * que borraría los cuadernos. Los esquemas exportados quedan en app/schemas/.
  */
 @Database(
-    entities = [CategoryEntity::class, NotebookEntity::class, PageEntity::class, ElementEntity::class],
-    version = 1,
+    entities = [
+        CategoryEntity::class, NotebookEntity::class, PageEntity::class, ElementEntity::class,
+        PageIndexEntity::class, PageTextFts::class,
+    ],
+    version = 2,
     exportSchema = true,
 )
 abstract class CuadernoDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
     abstract fun pageDao(): PageDao
     abstract fun elementDao(): ElementDao
+    abstract fun searchDao(): SearchDao
 
     companion object {
         const val FILE_NAME = "cuaderno.db"
@@ -29,6 +35,21 @@ abstract class CuadernoDatabase : RoomDatabase() {
             Room.databaseBuilder(context, CuadernoDatabase::class.java, FILE_NAME)
                 // WAL: las escrituras no bloquean las lecturas y son más resistentes a cierres bruscos.
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                .addMigrations(MIGRATION_1_2)
                 .build()
+
+        /** v1 → v2 (Fase 8): tablas del índice de búsqueda. No toca los datos existentes. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Copiado del esquema que genera Room (app/schemas/.../2.json), para que coincida exacto.
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `page_index` (`pageId` INTEGER NOT NULL, `indexedAt` INTEGER NOT NULL, " +
+                        "`withHandwriting` INTEGER NOT NULL, `hasInk` INTEGER NOT NULL, `text` TEXT NOT NULL, " +
+                        "`regions` BLOB NOT NULL, PRIMARY KEY(`pageId`), FOREIGN KEY(`pageId`) REFERENCES `pages`(`id`) " +
+                        "ON UPDATE NO ACTION ON DELETE CASCADE )",
+                )
+                db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `page_text_fts` USING FTS4(`normalized` TEXT NOT NULL)")
+            }
+        }
     }
 }

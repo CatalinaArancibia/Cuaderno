@@ -77,6 +77,8 @@ class DrawingView(context: Context) : View(context) {
     var onPenDown: (() -> Unit)? = null
     /** Con el lazo, se tocó (sin arrastrar) un bloque de texto: abrir su edición. */
     var onTextTapped: ((Long) -> Unit)? = null
+    /** Se tocó la página con resaltado de búsqueda visible (el resaltado se quita). */
+    var onHighlightsDismissed: (() -> Unit)? = null
     var onUndoGesture: (() -> Unit)? = null
     var onRedoGesture: (() -> Unit)? = null
 
@@ -115,6 +117,13 @@ class DrawingView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Renglones resaltados por la búsqueda (coordenadas de página). */
+    fun setHighlights(rects: List<RectF>) {
+        if (rects === highlights) return
+        highlights = rects
+        invalidate()
+    }
+
     /**
      * Elementos seleccionados: salen de las cachés y se dibujan "en vivo" encima, para poder
      * moverlos sin redibujar el resto de la página.
@@ -146,6 +155,13 @@ class DrawingView(context: Context) : View(context) {
     private val viewport = Viewport(density)
     private var elements: List<PageElement> = emptyList()
     private var paper = PaperSpec()
+    private var highlights: List<RectF> = emptyList()
+    private val highlightFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x55FFD54F }
+    private val highlightStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+        color = 0xFFF9A825.toInt()
+    }
 
     // Selección
     private var selectedIds: Set<Long> = emptySet()
@@ -418,6 +434,7 @@ class DrawingView(context: Context) : View(context) {
         inkCache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
         if (!liveUnder) drawLive(canvas)
 
+        drawHighlights(canvas)
         drawSelection(canvas)
         if (mode == Mode.ERASE && activeEraserMode == EraserMode.LASSO) drawLasso(canvas, lassoFill, lassoPaint)
         if (mode == Mode.SELECT_LASSO) drawLasso(canvas, selLassoFill, selLassoPaint)
@@ -451,7 +468,21 @@ class DrawingView(context: Context) : View(context) {
         baseCache?.let { canvas.drawBitmap(it, 0f, 0f, bitmapPaint) }
         inkCache?.let { canvas.drawBitmap(it, 0f, 0f, bitmapPaint) }
         canvas.restore()
+        drawHighlights(canvas)
         drawSelection(canvas)
+    }
+
+    private fun drawHighlights(canvas: Canvas) {
+        if (highlights.isEmpty()) return
+        val pad = 4f * density
+        val radius = 6f * density
+        for (r in highlights) {
+            tmpRectF.set(r)
+            viewport.pageToView.mapRect(tmpRectF)
+            tmpRectF.inset(-pad, -pad)
+            canvas.drawRoundRect(tmpRectF, radius, radius, highlightFill)
+            canvas.drawRoundRect(tmpRectF, radius, radius, highlightStroke)
+        }
     }
 
     // ------------------------------------------------------------------ selección
@@ -809,6 +840,10 @@ class DrawingView(context: Context) : View(context) {
 
     /** Empieza un trazo, una línea o un borrado, según la herramienta y el botón lateral. */
     private fun beginPointer(ev: MotionEvent, idx: Int, isStylus: Boolean) {
+        if (highlights.isNotEmpty()) {
+            highlights = emptyList()
+            onHighlightsDismissed?.invoke()
+        }
         activePointerId = ev.getPointerId(idx)
         activeIsStylus = isStylus
         cursorX = Float.NaN

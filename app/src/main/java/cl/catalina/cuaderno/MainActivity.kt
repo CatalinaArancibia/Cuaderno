@@ -60,16 +60,27 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppRoot() {
     var notebookId by rememberSaveable { mutableLongStateOf(NO_NOTEBOOK) }
+    // Al abrir un resultado de búsqueda: página a mostrar y texto a resaltar (se usan una vez).
+    var startPageId by rememberSaveable { mutableLongStateOf(NO_NOTEBOOK) }
+    var highlightQuery by rememberSaveable { mutableStateOf("") }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     when {
         showDiagnostics -> DiagnosticsScreen(onBack = { showDiagnostics = false })
         notebookId != NO_NOTEBOOK -> EditorScreen(
             notebookId = notebookId,
+            startPageId = startPageId.takeIf { it != NO_NOTEBOOK },
+            highlightQuery = highlightQuery,
+            onStartConsumed = { startPageId = NO_NOTEBOOK; highlightQuery = "" },
             onBack = { notebookId = NO_NOTEBOOK },
             onOpenDiagnostics = { showDiagnostics = true },
         )
         else -> LibraryScreen(
             onOpenNotebook = { notebookId = it },
+            onOpenSearchResult = { nb, page, q ->
+                startPageId = page
+                highlightQuery = q
+                notebookId = nb
+            },
             onOpenDiagnostics = { showDiagnostics = true },
         )
     }

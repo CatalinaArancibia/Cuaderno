@@ -1,5 +1,8 @@
 package cl.catalina.cuaderno.data
 
+import android.graphics.RectF
+import cl.catalina.cuaderno.search.SearchResult
+import cl.catalina.cuaderno.search.SearchText
 import android.content.Context
 import android.util.Log
 import androidx.room.withTransaction
@@ -258,9 +261,40 @@ class NotebookRepository(
             db.withTransaction {
                 deletes.chunked(CHUNK).forEach { elementDao.delete(it) }
                 entities.chunked(CHUNK).forEach { elementDao.upsert(it) }
-                lib.touchNotebookOfPage(pageId, System.currentTimeMillis())
+                val now = System.currentTimeMillis()
+                lib.touchNotebookOfPage(pageId, now)
+                pageDao.touch(pageId, now)
             }
         }
+    }
+
+    // ------------------------------------------------------------------ búsqueda (Fase 8)
+
+    private val searchDao get() = db.searchDao()
+
+    /** Páginas que todavía faltan por indexar. */
+    val pendingIndexCount: Flow<Int> get() = searchDao.pendingCount()
+
+    /** Búsqueda global en la escritura reconocida y los bloques de texto de todos los cuadernos. */
+    suspend fun search(query: String): List<SearchResult> {
+        val match = SearchText.ftsQuery(query) ?: return emptyList()
+        val terms = SearchText.terms(query)
+        return searchDao.search(match).map { hit ->
+            val regions = SearchText.decodeRegions(hit.regions)
+            val snippet = regions.firstOrNull { SearchText.regionMatches(it, terms) }?.text
+                ?: hit.text.lineSequence().firstOrNull().orEmpty()
+            SearchResult(hit.pageId, hit.notebookId, hit.notebookName, hit.pageNumber, snippet)
+        }
+    }
+
+    /** Rectángulos (en la página) de los renglones que coinciden con la búsqueda, para resaltarlos. */
+    suspend fun highlightRects(pageId: Long, query: String): List<RectF> {
+        val terms = SearchText.terms(query)
+        if (terms.isEmpty()) return emptyList()
+        val index = searchDao.index(pageId) ?: return emptyList()
+        return SearchText.decodeRegions(index.regions)
+            .filter { SearchText.regionMatches(it, terms) }
+            .map { RectF(it.left, it.top, it.right, it.bottom) }
     }
 
     private companion object {

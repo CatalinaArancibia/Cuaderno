@@ -76,10 +76,12 @@ private sealed interface LibraryDialog {
 @Composable
 fun LibraryScreen(
     onOpenNotebook: (Long) -> Unit,
+    onOpenSearchResult: (notebookId: Long, pageId: Long, query: String) -> Unit,
     onOpenDiagnostics: () -> Unit,
     vm: LibraryViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsState()
+    val content by vm.content.collectAsState()
     var dialog by remember { mutableStateOf<LibraryDialog?>(null) }
     val searching = state.query.isNotBlank()
 
@@ -106,7 +108,7 @@ fun LibraryScreen(
                 value = state.query,
                 onValueChange = vm::setQuery,
                 singleLine = true,
-                placeholder = { Text("Buscar cuaderno por nombre") },
+                placeholder = { Text("Buscar en cuadernos y en tus notas") },
                 leadingIcon = { Icon(Icons.Filled.Search, null) },
                 trailingIcon = {
                     if (searching) IconButton(onClick = { vm.setQuery("") }) { Icon(Icons.Filled.Clear, "Limpiar") }
@@ -117,10 +119,10 @@ fun LibraryScreen(
                     .fillMaxWidth(),
             )
 
-            if (state.loaded && state.groups.isEmpty()) {
+            if (state.loaded && state.groups.isEmpty() && !(searching && (content.results.isNotEmpty() || content.searching))) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        if (searching) "Ningún cuaderno se llama así." else "Crea una categoría o un cuaderno para empezar.",
+                        if (searching) "No se encontró \"${state.query.trim()}\" en tus cuadernos ni en tus notas." else "Crea una categoría o un cuaderno para empezar.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -133,6 +135,7 @@ fun LibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                if (searching) contentResults(content, state.query, onOpenSearchResult, vm::downloadModel)
                 for ((gi, group) in state.groups.withIndex()) {
                     val c = group.category
                     item(key = "cat-${c?.id ?: "none"}", span = { GridItemSpan(maxLineSpan) }) {
@@ -328,4 +331,63 @@ private fun NotebookCard(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/** Sección "En tus notas" de la búsqueda: resultados dentro de la escritura y los textos. */
+private fun androidx.compose.foundation.lazy.grid.LazyGridScope.contentResults(
+    content: ContentSearchState,
+    query: String,
+    onOpen: (notebookId: Long, pageId: Long, query: String) -> Unit,
+    onDownloadModel: () -> Unit,
+) {
+    item(key = "notes-header", span = { GridItemSpan(maxLineSpan) }) {
+        Column(Modifier.padding(top = 4.dp)) {
+            Text(
+                if (content.searching) "En tus notas…" else "En tus notas (${content.results.size})",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (content.pending > 0) {
+                Text(
+                    "Indexando ${content.pending} página(s) en segundo plano; los resultados pueden estar incompletos.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (!content.modelReady) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        content.downloadError
+                            ?: "Para buscar en tu escritura a mano hace falta el modelo de español (≈20 MB, una sola vez).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (content.downloadError != null) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    TextButton(enabled = !content.downloading, onClick = onDownloadModel) {
+                        Text(if (content.downloading) "Descargando…" else "Descargar")
+                    }
+                }
+            }
+        }
+    }
+    items(content.results, key = { "hit-${it.pageId}" }, span = { GridItemSpan(maxLineSpan) }) { r ->
+        Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            tonalElevation = 1.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 720.dp)
+                .clickable { onOpen(r.notebookId, r.pageId, query) },
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(
+                    "${r.notebookName} · página ${r.pageNumber}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(r.snippet, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    item(key = "notes-gap", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(8.dp)) }
 }
