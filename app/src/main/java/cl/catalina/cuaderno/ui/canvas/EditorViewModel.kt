@@ -9,6 +9,12 @@ import cl.catalina.cuaderno.data.db.PageEntity
 import cl.catalina.cuaderno.editor.ElementClipboard
 import cl.catalina.cuaderno.editor.ElementTransform
 import cl.catalina.cuaderno.editor.UndoHistory
+import cl.catalina.cuaderno.ink.model.Stroke
+import cl.catalina.cuaderno.ink.model.TextElement
+import cl.catalina.cuaderno.recognition.InkLine
+import cl.catalina.cuaderno.recognition.TextConversion
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import cl.catalina.cuaderno.input.StylusInput
 import cl.catalina.cuaderno.ink.EraserMode
 import cl.catalina.cuaderno.ink.ToolDefaults
@@ -26,6 +32,26 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Propuesta de "Convertir a texto": alternativas para elegir y las líneas reconocidas. */
+class ConvertProposal(
+    val alternatives: List<String>,
+    val lines: List<InkLine>,
+    val strokeIds: Set<Long>,
+)
+
+/** Estado del reconocimiento de escritura que ve la UI. */
+data class RecognitionUi(
+    /** Mostrar el aviso de descarga del modelo de español. */
+    val askDownload: Boolean = false,
+    val downloading: Boolean = false,
+    val downloadError: String? = null,
+    /** Reconociendo una selección (muestra un indicador). */
+    val busy: Boolean = false,
+    val proposal: ConvertProposal? = null,
+    /** Aviso breve (p. ej., "No se reconoció texto"). */
+    val message: String? = null,
+)
 
 /** Lo que la UI necesita saber de la página abierta. */
 data class PageUiState(
@@ -59,6 +85,7 @@ data class NotebookUiState(
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = (app as CuadernoApplication).repository
+    private val recognizer = (app as CuadernoApplication).recognizer
     private val prefs = ToolPreferences(app)
 
     private val _tools = MutableStateFlow(prefs.load())
@@ -73,6 +100,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Ids de los elementos seleccionados con el lazo en la página actual. */
     private val _selection = MutableStateFlow<Set<Long>>(emptySet())
     val selection: StateFlow<Set<Long>> = _selection.asStateFlow()
+
+    private val _recognition = MutableStateFlow(RecognitionUi())
+    val recognition: StateFlow<RecognitionUi> = _recognition.asStateFlow()
+    /** Lo que hay que hacer cuando termine la descarga del modelo. */
+    private var afterDownload: (() -> Unit)? = null
+
+    /** Modo embellecer: trazos escritos desde la última conversión, y el temporizador de 1,5 s. */
+    private val beautifyPending = LinkedHashSet<Long>()
+    private var beautifyJob: Job? = null
 
     /** Contenido del portapapeles interno (compartido entre páginas y cuadernos). */
     val clipboard: StateFlow<List<PageElement>> = ElementClipboard.content
@@ -134,6 +170,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         pendingSelectPageId = null
         pages = emptyList()
         _selection.value = emptySet()
+        cancelBeautify()
         _page.value = PageUiState()
         _notebook.value = NotebookUiState()
     }
@@ -147,6 +184,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (page.id == currentPageId) return
         currentPageId = page.id
         _selection.value = emptySet()
+        cancelBeautify()
         notebookId?.let { repo.setLastPage(it, index) }
         if (histories.containsKey(page.id)) {
             publishPage()
@@ -228,6 +266,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun addElement(element: PageElement) {
         val h = currentHistory() ?: return
         commit(h, h.current + element)
+        if (_tools.value.beautify && element is Stroke && TextConversion.convertible(element)) {
+            beautifyPending += element.id
+            scheduleBeautify()
+        }
     }
 
     /** Un gesto de borrado completo = un solo paso de deshacer. */
@@ -424,7 +466,182 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         updateTools { it.copy(allowFingerDrawing = allow) }
     }
 
+    // ------------------------------------------------------------------ escritura → texto (ML Kit)
+
+    /** Ejecuta [action] si el modelo ya está; si no, pide permiso para descargarlo primero. */
+    private fun withModel(action: () -> Unit) {
+        viewModelScope.launch {
+            val ready = runCatching { recognizer.isModelDownloaded() }.getOrDefault(false)
+            if (ready) action() else {
+                afterDownload = action
+                _recognition.update { it.copy(askDownload = true, downloadError = null) }
+            }
+        }
+    }
+
+    fun downloadModel() {
+        if (_recognition.value.downloading) return
+        _recognition.update { it.copy(downloading = true, downloadError = null) }
+        viewModelScope.launch {
+            try {
+                recognizer.downloadModel()
+                _recognition.update { it.copy(askDownload = false, downloading = false) }
+                afterDownload?.invoke()
+                afterDownload = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _recognition.update {
+                    it.copy(downloading = false, downloadError = "No se pudo descargar. Revisa la conexión a internet e inténtalo de nuevo.")
+                }
+            }
+        }
+    }
+
+    fun dismissDownload() {
+        afterDownload = null
+        _recognition.update { it.copy(askDownload = false, downloadError = null) }
+    }
+
+    fun clearMessage() = _recognition.update { it.copy(message = null) }
+
+    /** Reconoce cada línea; [preContext] de cada línea = texto de la anterior. */
+    private suspend fun recognizeLines(lines: List<InkLine>): List<List<String>> {
+        val out = ArrayList<List<String>>()
+        var previous = ""
+        for (l in lines) {
+            val c = runCatching { recognizer.recognize(l.strokes, previous) }.getOrDefault(emptyList())
+            out += c
+            previous = c.firstOrNull().orEmpty()
+        }
+        return out
+    }
+
+    /** "Convertir a texto" del menú del lazo: reconoce y muestra las alternativas. */
+    fun convertSelectionToText() {
+        val strokes = selectedElements().filterIsInstance<Stroke>().filter(TextConversion::convertible)
+        if (strokes.isEmpty()) {
+            _recognition.update { it.copy(message = "La selección no tiene escritura para convertir") }
+            return
+        }
+        withModel {
+            viewModelScope.launch {
+                _recognition.update { it.copy(busy = true) }
+                val lines = TextConversion.lines(strokes)
+                val candidates = recognizeLines(lines)
+                // Alternativa k = la k-ésima opción de cada línea (o la mejor, si esa línea tiene menos).
+                val alternatives = (0 until 3).map { k ->
+                    candidates.joinToString(NEWLINE) { c -> c.getOrElse(k) { c.firstOrNull().orEmpty() } }
+                }.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                _recognition.update {
+                    if (alternatives.isEmpty()) it.copy(busy = false, message = "No se reconoció texto")
+                    else it.copy(busy = false, proposal = ConvertProposal(alternatives, lines, strokes.mapTo(HashSet()) { s -> s.id }))
+                }
+            }
+        }
+    }
+
+    fun cancelConversion() = _recognition.update { it.copy(proposal = null) }
+
+    /**
+     * Reemplaza los trazos por el texto elegido (un paso de deshacer). Si la cantidad de líneas
+     * coincide, cada línea queda en su lugar; si no, va todo en un bloque donde empezaba la escritura.
+     */
+    fun confirmConversion(text: String, font: String) {
+        val p = _recognition.value.proposal ?: return
+        _recognition.update { it.copy(proposal = null) }
+        updateTools { it.copy(textFont = font) }
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val parts = clean.split(NEWLINE)
+        val texts = if (parts.size == p.lines.size) {
+            p.lines.zip(parts).filter { it.second.isNotBlank() }.map { (l, t) -> TextConversion.textFor(l, t.trim(), font) }
+        } else {
+            val first = TextConversion.textFor(p.lines.first(), parts.first(), font)
+            listOf(first.copy(text = clean))
+        }
+        replaceStrokesWithText(p.strokeIds, texts)
+        _selection.value = texts.mapTo(HashSet()) { it.id }
+    }
+
+    private fun replaceStrokesWithText(strokeIds: Set<Long>, texts: List<TextElement>) {
+        val h = currentHistory() ?: return
+        commit(h, h.current.filterNot { it.id in strokeIds } + texts)
+    }
+
+    /** Activa o desactiva "Embellecer al escribir" (al activarlo, se asegura de tener el modelo). */
+    fun setBeautify(on: Boolean) {
+        if (!on) {
+            cancelBeautify()
+            updateTools { it.copy(beautify = false) }
+        } else withModel { updateTools { it.copy(beautify = true) } }
+    }
+
+    /** El lápiz volvió a tocar la hoja: se posterga la conversión automática. */
+    fun onPenDown() {
+        beautifyJob?.cancel()
+    }
+
+    private fun scheduleBeautify() {
+        beautifyJob?.cancel()
+        beautifyJob = viewModelScope.launch {
+            delay(BEAUTIFY_DELAY_MS)
+            beautifyNow()
+        }
+    }
+
+    private fun cancelBeautify() {
+        beautifyJob?.cancel()
+        beautifyPending.clear()
+    }
+
+    /** Convierte lo último escrito con la mejor alternativa, sin preguntar. */
+    private suspend fun beautifyNow() {
+        val pageId = currentPageId ?: return
+        val h = currentHistory() ?: return
+        val ids = HashSet(beautifyPending)
+        beautifyPending.clear()
+        val strokes = h.current.filter { it.id in ids }.filterIsInstance<Stroke>()
+        if (strokes.isEmpty()) return
+        val font = _tools.value.textFont
+        val lines = TextConversion.lines(strokes)
+        val candidates = recognizeLines(lines)
+        if (currentPageId != pageId) return // se cambió de página mientras reconocía
+        val texts = ArrayList<TextElement>()
+        val converted = HashSet<Long>()
+        for ((l, c) in lines.zip(candidates)) {
+            val best = c.firstOrNull()?.trim().orEmpty()
+            if (best.isEmpty()) continue
+            texts += TextConversion.textFor(l, best, font)
+            l.strokes.mapTo(converted) { it.id }
+        }
+        // Solo si los trazos siguen ahí (no se borraron ni deshicieron mientras tanto).
+        val present = currentHistory()?.current?.mapTo(HashSet()) { it.id } ?: return
+        if (texts.isNotEmpty() && present.containsAll(converted)) replaceStrokesWithText(converted, texts)
+    }
+
+    // ------------------------------------------------------------------ bloques de texto
+
+    fun textElement(id: Long): TextElement? = currentHistory()?.current?.firstOrNull { it.id == id } as? TextElement
+
+    /** Guarda la edición de un bloque de texto (vacío = se elimina). Un paso de deshacer. */
+    fun updateText(id: Long, text: String, font: String, size: Float, color: Int) {
+        val old = textElement(id) ?: return
+        val h = currentHistory() ?: return
+        if (text.isBlank()) {
+            commit(h, h.current.filterNot { it.id == id })
+            _selection.value = emptySet()
+            return
+        }
+        val new = old.copy(text = text, font = font, size = size, color = color)
+        updateTools { it.copy(textFont = font) }
+        replaceElements(listOf(new))
+    }
+
     private companion object {
+        /** Tiempo sin escribir antes de embellecer lo escrito. */
+        const val BEAUTIFY_DELAY_MS = 1500L
+        const val NEWLINE = "\n"
         /** Desplazamiento (pt) de una copia duplicada o pegada sobre el original. */
         const val PASTE_OFFSET = 16f
     }

@@ -32,6 +32,7 @@ import cl.catalina.cuaderno.ink.model.ShapeKind
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.StrokePoint
 import cl.catalina.cuaderno.ink.model.StrokeStyle
+import cl.catalina.cuaderno.ink.model.TextElement
 import java.util.Collections
 import java.util.IdentityHashMap
 import kotlin.math.abs
@@ -72,6 +73,10 @@ class DrawingView(context: Context) : View(context) {
     var onSelectionTransformed: ((List<PageElement>) -> Unit)? = null
     /** Rectángulo de la selección en coordenadas de la vista (para ubicar el menú); null = ocultar. */
     var onSelectionRect: ((RectF?) -> Unit)? = null
+    /** Empezó un trazo de tinta (para postergar "Embellecer al escribir"). */
+    var onPenDown: (() -> Unit)? = null
+    /** Con el lazo, se tocó (sin arrastrar) un bloque de texto: abrir su edición. */
+    var onTextTapped: ((Long) -> Unit)? = null
     var onUndoGesture: (() -> Unit)? = null
     var onRedoGesture: (() -> Unit)? = null
 
@@ -510,6 +515,19 @@ class DrawingView(context: Context) : View(context) {
         onSelectionRect?.invoke(if (isSelecting() || mode == Mode.TRANSFORM) null else selectionViewRect())
     }
 
+    /** ¿El lazo fue solo un toque? (no se alejó más que el umbral de arrastre) */
+    private fun isTap(): Boolean {
+        if (lassoPoints.size < 2) return true
+        val b = Geometry.polygonBounds(lassoPoints.toFloatArray())
+        return maxOf(b.width(), b.height()) * viewport.scale < touchSlop
+    }
+
+    private fun isTapTransform(t: Affine) = hypot(t.tx, t.ty) * viewport.scale < touchSlop
+
+    /** El bloque de texto de más arriba (el último dibujado) bajo el punto, si hay. */
+    private fun textAt(px: Float, py: Float): TextElement? =
+        elements.lastOrNull { it is TextElement && Geometry.textContains(it, px, py) } as? TextElement
+
     private fun beginSelect(ev: MotionEvent, idx: Int) {
         val vx = ev.getX(idx)
         val vy = ev.getY(idx)
@@ -574,7 +592,13 @@ class DrawingView(context: Context) : View(context) {
     private fun finishSelect() {
         when (mode) {
             Mode.SELECT_LASSO -> {
-                if (lassoPoints.size >= 6) {
+                val tapped = if (isTap()) textAt(selStartX, selStartY) else null
+                if (tapped != null) {
+                    val ids = setOf(tapped.id)
+                    setSelection(ids)
+                    onSelectionChanged?.invoke(ids)
+                    onTextTapped?.invoke(tapped.id)
+                } else if (lassoPoints.size >= 6) {
                     val poly = lassoPoints.toFloatArray()
                     val bounds = Geometry.polygonBounds(poly)
                     val ids = elements.filter { Geometry.elementInsideLasso(it, poly, bounds, 0.5f) }
@@ -587,6 +611,11 @@ class DrawingView(context: Context) : View(context) {
             Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> {
                 val t = selTransform
                 selTransform = Affine.IDENTITY
+                // Un toque (sin arrastrar) sobre un único texto seleccionado lo abre para editar.
+                if (mode == Mode.SEL_MOVE && selectedElements.size == 1 && isTapTransform(t)) {
+                    val only = selectedElements[0]
+                    if (only is TextElement && Geometry.textContains(only, selStartX, selStartY)) onTextTapped?.invoke(only.id)
+                }
                 if (!t.isIdentity) {
                     val changed = selectedElements.map { ElementTransform.apply(it, t) }
                     val byId = changed.associateBy { it.id }
@@ -795,6 +824,7 @@ class DrawingView(context: Context) : View(context) {
             }
             else -> {
                 mode = Mode.INK
+                onPenDown?.invoke()
                 activeStyle = currentStyle
                 snappedShape = null
                 strokeStartTime = ev.eventTime

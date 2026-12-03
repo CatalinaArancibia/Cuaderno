@@ -58,6 +58,10 @@ import cl.catalina.cuaderno.ink.DrawingView
 import cl.catalina.cuaderno.ink.ToolDefaults
 import cl.catalina.cuaderno.ink.ToolSelection
 import cl.catalina.cuaderno.ink.model.InkTool
+import cl.catalina.cuaderno.ink.model.Stroke
+import cl.catalina.cuaderno.ink.model.TextElement
+import cl.catalina.cuaderno.recognition.TextConversion
+import androidx.compose.ui.unit.sp
 
 /** Pantalla del editor: la página, la barra de herramientas flotante y la barra de páginas. */
 @Composable
@@ -80,6 +84,8 @@ fun EditorScreen(
     val selectedIds by vm.selection.collectAsState()
     val clipboard by vm.clipboard.collectAsState()
     var selectionRect by remember { mutableStateOf<RectF?>(null) }
+    val recognition by vm.recognition.collectAsState()
+    var editingTextId by remember { mutableStateOf<Long?>(null) }
     var showPanel by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var confirmDeletePage by remember { mutableStateOf(false) }
@@ -97,6 +103,8 @@ fun EditorScreen(
                     onSelectionChanged = vm::setSelection
                     onSelectionTransformed = vm::replaceElements
                     onSelectionRect = { selectionRect = it }
+                    onPenDown = vm::onPenDown
+                    onTextTapped = { editingTextId = it }
                 }.also { drawingView = it }
             },
             update = { view ->
@@ -119,7 +127,11 @@ fun EditorScreen(
 
         val rect = selectionRect
         if (selectedIds.isNotEmpty() && rect != null && !showPanel) {
+            val selected = page.elements.filter { it.id in selectedIds }
+            val single = selected.singleOrNull() as? TextElement
             SelectionMenu(
+                onConvert = if (selected.any { it is Stroke && TextConversion.convertible(it) }) vm::convertSelectionToText else null,
+                onEditText = single?.let { t -> { editingTextId = t.id } },
                 rect = rect,
                 favorites = tools.favorites,
                 canPaste = clipboard.isNotEmpty(),
@@ -164,6 +176,7 @@ fun EditorScreen(
                     if (tools.selection == ToolSelection.LINE) showPanel = !showPanel else vm.selectLine()
                 },
                 onLassoClick = { showPanel = false; vm.selectLasso() },
+                onBeautifyClick = { vm.setBeautify(!tools.beautify) },
                 onEraserClick = {
                     if (tools.eraserSelected) showPanel = !showPanel else vm.selectEraser()
                 },
@@ -215,6 +228,17 @@ fun EditorScreen(
             }
         }
 
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(bottom = 76.dp),
+        ) {
+            if (recognition.busy) BusyPill("Reconociendo escritura…")
+            recognition.message?.let { MessagePill(it, onTimeout = vm::clearMessage) }
+        }
+
         PageBar(
             title = nb.notebook?.name.orEmpty(),
             pageIndex = nb.pageIndex,
@@ -237,6 +261,38 @@ fun EditorScreen(
             onShapesChange = vm::setShapesEnabled,
             onDismiss = { showSettings = false },
         )
+    }
+    if (recognition.askDownload) {
+        ModelDownloadDialog(
+            downloading = recognition.downloading,
+            error = recognition.downloadError,
+            onDownload = vm::downloadModel,
+            onDismiss = vm::dismissDownload,
+        )
+    }
+    recognition.proposal?.let { p ->
+        androidx.compose.runtime.key(p) {
+            ConvertTextDialog(
+                alternatives = p.alternatives,
+                initialFont = tools.textFont,
+                onConfirm = vm::confirmConversion,
+                onDismiss = vm::cancelConversion,
+            )
+        }
+    }
+    editingTextId?.let { id ->
+        val t = page.elements.firstOrNull { it.id == id } as? TextElement
+        if (t == null) editingTextId = null
+        else androidx.compose.runtime.key(id) {
+            TextEditDialog(
+                initialText = t.text,
+                initialFont = t.font,
+                initialSize = t.size,
+                initialColor = t.color,
+                onSave = { text, font, size, color -> vm.updateText(id, text, font, size, color); editingTextId = null },
+                onDismiss = { editingTextId = null },
+            )
+        }
     }
     if (showPaper) {
         PaperDialog(
@@ -314,6 +370,7 @@ private fun Toolbar(
     onToolClick: (InkTool) -> Unit,
     onLineClick: () -> Unit,
     onLassoClick: () -> Unit,
+    onBeautifyClick: () -> Unit,
     onEraserClick: () -> Unit,
     onStyleClick: () -> Unit,
     onFavoriteClick: (Int) -> Unit,
@@ -388,6 +445,22 @@ private fun Toolbar(
                     ),
             ) {
                 Icon(ToolIcons.Lasso, contentDescription = "Lazo de selección")
+            }
+            // "Embellecer al escribir": convierte la escritura en texto al dejar de escribir 1,5 s.
+            IconButton(
+                onClick = onBeautifyClick,
+                modifier = Modifier
+                    .padding(horizontal = 1.dp)
+                    .clip(CircleShape)
+                    .background(if (tools.beautify) MaterialTheme.colorScheme.tertiaryContainer else Color.Transparent),
+            ) {
+                Text(
+                    "Aa",
+                    fontFamily = fontFamilyOf(tools.textFont),
+                    fontSize = 20.sp,
+                    color = if (tools.beautify) MaterialTheme.colorScheme.onTertiaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             IconButton(
                 onClick = onEraserClick,

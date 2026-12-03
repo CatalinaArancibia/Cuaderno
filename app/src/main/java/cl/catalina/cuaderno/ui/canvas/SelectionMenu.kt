@@ -1,7 +1,9 @@
 package cl.catalina.cuaderno.ui.canvas
 
 import android.graphics.RectF
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,6 +46,10 @@ fun SelectionMenu(
     onPaste: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
+    /** null = la selección no tiene escritura que convertir. */
+    onConvert: (() -> Unit)? = null,
+    /** null = la selección no es un único bloque de texto. */
+    onEditText: (() -> Unit)? = null,
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var showColors by remember { mutableStateOf(false) }
@@ -71,7 +77,9 @@ fun SelectionMenu(
                 .onSizeChanged { size = it },
         ) {
             Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
-                Row {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    if (onConvert != null) TextButton(onClick = onConvert) { Text("Convertir a texto") }
+                    if (onEditText != null) TextButton(onClick = onEditText) { Text("Editar texto") }
                     TextButton(onClick = { showColors = !showColors }) { Text("Color") }
                     TextButton(onClick = onCopy) { Text("Copiar") }
                     TextButton(onClick = onCut) { Text("Cortar") }

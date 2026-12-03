@@ -7,6 +7,7 @@ import cl.catalina.cuaderno.ink.model.ShapeKind
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.StrokePoint
 import cl.catalina.cuaderno.ink.model.StrokeStyle
+import cl.catalina.cuaderno.ink.model.TextElement
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -50,5 +51,18 @@ class ElementCodecTest {
         assertEquals(original.lineStyle, decoded.lineStyle)
         assertEquals(original.highlighter, decoded.highlighter)
         assertEquals(original.fillColor, decoded.fillColor)
+    }
+
+    @Test
+    fun textSurvivesRoundTrip() {
+        val original = TextElement("Hola, señora\nsegunda línea ✓", "dancing_script", 18.5f, 0xFF1A237E.toInt(), 40f, 120f, 12f)
+        val decoded = ElementCodec.decode(original.id, ElementCodec.typeOf(original), ElementCodec.encode(original)) as TextElement
+        assertEquals(original.text, decoded.text)
+        assertEquals(original.font, decoded.font)
+        assertEquals(original.size, decoded.size, 0f)
+        assertEquals(original.color, decoded.color)
+        assertEquals(original.x, decoded.x, 0f)
+        assertEquals(original.y, decoded.y, 0f)
+        assertEquals(original.rotation, decoded.rotation, 0f)
     }
 }

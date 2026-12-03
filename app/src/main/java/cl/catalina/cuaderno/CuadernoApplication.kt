@@ -3,6 +3,8 @@ package cl.catalina.cuaderno
 import android.app.Application
 import cl.catalina.cuaderno.data.NotebookRepository
 import cl.catalina.cuaderno.data.db.CuadernoDatabase
+import cl.catalina.cuaderno.ink.FontCatalog
+import cl.catalina.cuaderno.recognition.HandwritingRecognizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,4 +22,12 @@ class CuadernoApplication : Application() {
     val database: CuadernoDatabase by lazy { CuadernoDatabase.build(this) }
 
     val repository: NotebookRepository by lazy { NotebookRepository(this, database, appScope) }
+
+    /** Reconocimiento de escritura (ML Kit); el modelo de español se descarga una sola vez. */
+    val recognizer: HandwritingRecognizer by lazy { HandwritingRecognizer() }
+
+    override fun onCreate() {
+        super.onCreate()
+        FontCatalog.init(this)
+    }
 }

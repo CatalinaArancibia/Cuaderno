@@ -9,6 +9,7 @@ import cl.catalina.cuaderno.ink.model.PageElement
 import cl.catalina.cuaderno.ink.model.ShapeElement
 import cl.catalina.cuaderno.ink.model.ShapeKind
 import cl.catalina.cuaderno.ink.model.Stroke
+import cl.catalina.cuaderno.ink.model.TextElement
 
 /** Dibuja figuras limpias y líneas divisorias, en coordenadas de página. */
 object ShapeRenderer {
@@ -74,5 +75,6 @@ object ElementRenderer {
     fun draw(canvas: Canvas, e: PageElement, paint: Paint) = when (e) {
         is Stroke -> StrokeRenderer.draw(canvas, e, paint)
         is ShapeElement -> ShapeRenderer.draw(canvas, e, paint)
+        is TextElement -> FontCatalog.draw(canvas, e, paint)
     }
 }

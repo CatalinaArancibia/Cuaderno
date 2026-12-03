@@ -4,6 +4,7 @@ import android.graphics.RectF
 import cl.catalina.cuaderno.ink.model.PageElement
 import cl.catalina.cuaderno.ink.model.ShapeElement
 import cl.catalina.cuaderno.ink.model.Stroke
+import cl.catalina.cuaderno.ink.model.TextElement
 import kotlin.math.max
 import kotlin.math.min
 
@@ -79,7 +80,27 @@ object Geometry {
         when (e) {
             is Stroke -> strokeHitBySweptCircle(e, x0, y0, x1, y1, r)
             is ShapeElement -> shapeHitBySweptCircle(e, x0, y0, x1, y1, r)
+            is TextElement -> textHitBySweptCircle(e, x0, y0, x1, y1, r)
         }
+
+    /** Texto: se borra si el recorrido toca o entra en su recuadro (girado). */
+    private fun textHitBySweptCircle(t: TextElement, x0: Float, y0: Float, x1: Float, y1: Float, r: Float): Boolean {
+        val b = t.bounds
+        if (max(x0, x1) + r < b.left || min(x0, x1) - r > b.right ||
+            max(y0, y1) + r < b.top || min(y0, y1) - r > b.bottom
+        ) return false
+        val k = t.corners
+        if (pointInPolygon(x0, y0, k) || pointInPolygon(x1, y1, k)) return true
+        val r2 = r * r
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            if (segmentSegmentDistSq(k[2 * i], k[2 * i + 1], k[2 * j], k[2 * j + 1], x0, y0, x1, y1) <= r2) return true
+        }
+        return false
+    }
+
+    /** ¿El punto (en página) toca el bloque de texto? */
+    fun textContains(t: TextElement, x: Float, y: Float): Boolean = pointInPolygon(x, y, t.corners)
 
     private fun shapeHitBySweptCircle(s: ShapeElement, x0: Float, y0: Float, x1: Float, y1: Float, r: Float): Boolean {
         val b = s.bounds
@@ -114,6 +135,17 @@ object Geometry {
                         i += 4
                     }
                     inside >= total * minFraction
+                }
+            }
+            is TextElement -> {
+                if (!RectF.intersects(e.bounds, polyBounds)) false
+                else {
+                    // Las 4 esquinas y el centro.
+                    val k = e.corners
+                    var inside = 0
+                    for (i in 0 until 4) if (pointInPolygon(k[2 * i], k[2 * i + 1], poly)) inside++
+                    if (pointInPolygon((k[0] + k[4]) / 2f, (k[1] + k[5]) / 2f, poly)) inside++
+                    inside >= 5 * minFraction
                 }
             }
         }

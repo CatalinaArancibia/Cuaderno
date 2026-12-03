@@ -2,6 +2,7 @@ package cl.catalina.cuaderno.ui.canvas
 
 import android.content.Context
 import cl.catalina.cuaderno.ink.EraserMode
+import cl.catalina.cuaderno.ink.FontCatalog
 import cl.catalina.cuaderno.ink.ToolDefaults
 import cl.catalina.cuaderno.ink.ToolSelection
 import cl.catalina.cuaderno.ink.model.InkTool
@@ -31,6 +32,10 @@ data class ToolState(
     val lineStyle: LineStyle,
     /** Figuras perfectas al mantener el lápiz quieto. */
     val shapesEnabled: Boolean,
+    /** Fuente para convertir escritura a texto (clave de FontCatalog). */
+    val textFont: String,
+    /** Modo "Embellecer al escribir". */
+    val beautify: Boolean,
 ) {
     val eraserSelected: Boolean get() = selection == ToolSelection.ERASER
 
@@ -89,6 +94,9 @@ class ToolPreferences(context: Context) {
             ),
             lineStyle = enumPref("line.style", LineStyle.SOLID),
             shapesEnabled = prefs.getBoolean("shapesEnabled", true),
+            textFont = FontCatalog.byKey(prefs.getString("textFont", null) ?: FontCatalog.DEFAULT_KEY).key,
+            // El modo embellecer siempre empieza apagado (necesita el modelo y se activa a propósito).
+            beautify = false,
         )
     }
 
@@ -112,6 +120,7 @@ class ToolPreferences(context: Context) {
             putFloat("line.width", state.line.width)
             putString("line.style", state.lineStyle.name)
             putBoolean("shapesEnabled", state.shapesEnabled)
+            putString("textFont", state.textFont)
         }.apply() // apply() escribe en segundo plano, sin bloquear la UI
     }
 }

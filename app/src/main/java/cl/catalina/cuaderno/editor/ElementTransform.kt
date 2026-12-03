@@ -5,6 +5,7 @@ import cl.catalina.cuaderno.ink.model.PageElement
 import cl.catalina.cuaderno.ink.model.ShapeElement
 import cl.catalina.cuaderno.ink.model.ShapeKind
 import cl.catalina.cuaderno.ink.model.Stroke
+import cl.catalina.cuaderno.ink.model.TextElement
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -65,6 +66,7 @@ object ElementTransform {
     fun recolor(e: PageElement, color: Int): PageElement = when (e) {
         is Stroke -> Stroke(e.style.copy(color = color), e.points, e.id)
         is ShapeElement -> ShapeElement(e.kind, e.geometry, color, e.width, e.lineStyle, e.highlighter, e.fillColor, e.id)
+        is TextElement -> e.copy(color = color)
     }
 
     private fun transformed(e: PageElement, t: Affine, id: Long): PageElement = when (e) {
@@ -90,6 +92,11 @@ object ElementTransform {
             }
             ShapeElement(e.kind, ng, e.color, e.width * t.scale, e.lineStyle, e.highlighter, e.fillColor, id)
         }
+        // El texto gira alrededor de su esquina superior izquierda: basta mover esa esquina.
+        is TextElement -> e.copy(
+            x = t.mapX(e.x, e.y), y = t.mapY(e.x, e.y),
+            size = e.size * t.scale, rotation = e.rotation + t.rotationDeg, id = id,
+        )
     }
 }
 

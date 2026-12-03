@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Solo para descargar (una vez) el modelo de escritura en español de ML Kit. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:name=".CuadernoApplication"
         android:allowBackup="false"
@@ -23,6 +26,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+            Sin rastreo: ML Kit trae la librería "datatransport" de Google, que envía estadísticas
+            de uso a los servidores de Google mediante el "backend CCT". Quitando su registro, los
+            eventos no tienen a dónde enviarse y se descartan. La descarga del modelo no depende de esto.
+        -->
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="merge">
+            <meta-data
+                android:name="backend:com.google.android.datatransport.cct.CctBackendFactory"
+                tools:node="remove" />
+        </service>
     </application>
 
 </manifest>
