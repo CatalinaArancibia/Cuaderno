@@ -17,7 +17,7 @@ import android.view.MotionEvent
 class PalmRejection {
 
     companion object {
-        const val FINGER_GRACE_MS = 300L
+        const val FINGER_GRACE_MS = 500L
 
         /**
          * Seguro contra un HOVER_EXIT perdido: si no llegan eventos de hover en este tiempo,
@@ -89,7 +89,7 @@ class PalmRejection {
     fun describe(eventTime: Long): String = when {
         stylusDown -> "Lápiz tocando → dedos ignorados"
         isHovering(eventTime) -> "Lápiz en hover → dedos ignorados"
-        eventTime - lastStylusActivity < FINGER_GRACE_MS -> "Lápiz recién levantado (< 300 ms) → dedos ignorados"
+        eventTime - lastStylusActivity < FINGER_GRACE_MS -> "Lápiz recién levantado (< 500 ms) → dedos ignorados"
         allowFingerDrawing -> "Sin lápiz cerca → el dedo puede dibujar (opción activada)"
         else -> "Sin lápiz cerca → el dedo no dibuja (solo gestos)"
     }

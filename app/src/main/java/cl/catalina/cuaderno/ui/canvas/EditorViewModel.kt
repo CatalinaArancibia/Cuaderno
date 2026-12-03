@@ -630,9 +630,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** El lápiz volvió a tocar la hoja: se posterga la conversión automática. */
-    fun onPenDown() {
-        beautifyJob?.cancel()
+    fun onInkActiveChanged(active: Boolean) {
+        inkActive = active
+        if (active) beautifyJob?.cancel()
     }
+
+    /** true mientras el lápiz está escribiendo un trazo (no se reemplaza nada en ese momento). */
+    private var inkActive = false
 
     private fun scheduleBeautify() {
         beautifyJob?.cancel()
@@ -659,6 +663,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val lines = TextConversion.lines(strokes)
         val candidates = recognizeLines(lines)
         if (currentPageId != pageId) return // se cambió de página mientras reconocía
+        if (inkActive) { // se empezó a escribir mientras reconocía: se reintenta después
+            beautifyPending.addAll(ids)
+            return
+        }
         val texts = ArrayList<TextElement>()
         val converted = HashSet<Long>()
         for ((l, c) in lines.zip(candidates)) {

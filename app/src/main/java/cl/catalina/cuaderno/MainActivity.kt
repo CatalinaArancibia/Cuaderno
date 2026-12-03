@@ -3,7 +3,13 @@ package cl.catalina.cuaderno
 import android.os.Bundle
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.ComposeView
+import cl.catalina.cuaderno.ink.DrawingView
+import cl.catalina.cuaderno.ui.canvas.LocalDrawingView
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,11 +32,24 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            CuadernoTheme {
-                AppRoot()
+        // El lienzo es una View nativa DEBAJO de la capa de Compose (no dentro de ella).
+        // Así cada puntero lo reparte el propio Android (ViewGroup divide los eventos por puntero):
+        // los toques sobre botones de Compose van a Compose, y todos los demás (la palma, el lápiz)
+        // llegan directo al lienzo, sin pasar por el sistema de gestos de Compose.
+        val canvas = DrawingView(this).apply { visibility = View.INVISIBLE }
+        val ui = ComposeView(this).apply {
+            setContent {
+                CompositionLocalProvider(LocalDrawingView provides canvas) {
+                    CuadernoTheme { AppRoot() }
+                }
             }
         }
+        setContentView(
+            FrameLayout(this).apply {
+                addView(canvas, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                addView(ui, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            },
+        )
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

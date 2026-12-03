@@ -21,6 +21,7 @@ import cl.catalina.cuaderno.editor.Affine
 import cl.catalina.cuaderno.editor.ElementTransform
 import cl.catalina.cuaderno.editor.Geometry
 import cl.catalina.cuaderno.editor.ShapeRecognizer
+import cl.catalina.cuaderno.input.InputLog
 import cl.catalina.cuaderno.input.MultiFingerTapDetector
 import cl.catalina.cuaderno.input.PalmRejection
 import cl.catalina.cuaderno.input.StylusInput
@@ -73,8 +74,8 @@ class DrawingView(context: Context) : View(context) {
     var onSelectionTransformed: ((List<PageElement>) -> Unit)? = null
     /** Rectángulo de la selección en coordenadas de la vista (para ubicar el menú); null = ocultar. */
     var onSelectionRect: ((RectF?) -> Unit)? = null
-    /** Empezó un trazo de tinta (para postergar "Embellecer al escribir"). */
-    var onPenDown: (() -> Unit)? = null
+    /** Empezó (true) o terminó (false) un trazo de tinta: para no "embellecer" mientras se escribe. */
+    var onInkActiveChanged: ((Boolean) -> Unit)? = null
     /** Con el lazo, se tocó (sin arrastrar) un bloque de texto: abrir su edición. */
     var onTextTapped: ((Long) -> Unit)? = null
     /** Se tocó la página con resaltado de búsqueda visible (el resaltado se quita). */
@@ -96,6 +97,21 @@ class DrawingView(context: Context) : View(context) {
 
     /** false mientras la página se carga: se ignoran los toques para no perder trazos. */
     var inputEnabled: Boolean = true
+
+    /** Al salir del editor: se sueltan los callbacks (el lienzo vive lo mismo que la Activity). */
+    fun clearCallbacks() {
+        cancelActive()
+        onElementAdded = null
+        onElementsErased = null
+        onSelectionChanged = null
+        onSelectionTransformed = null
+        onSelectionRect = null
+        onInkActiveChanged = null
+        onTextTapped = null
+        onHighlightsDismissed = null
+        onUndoGesture = null
+        onRedoGesture = null
+    }
 
     fun resetZoom() {
         viewport.fit()
@@ -201,6 +217,18 @@ class DrawingView(context: Context) : View(context) {
     private val tmpRectF = RectF()
     private val tmpRect = Rect()
 
+    // Capa del trazo en curso (en píxeles de pantalla). Con bolígrafo y pluma solo se dibujan los
+    // tramos NUEVOS en cada evento: el costo por cuadro no crece con el largo del trazo.
+    private var liveLayer: Bitmap? = null
+    private var liveDrawn = 0
+    private var liveLayerDirty = false
+    private val livePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    /**
+     * true si las cachés quedaron con el zoom anterior (un pellizco interrumpido por el lápiz):
+     * se muestran transformadas y se regeneran al terminar el trazo, para no demorar el inicio.
+     */
+    private var cachesStale = false
+
     // Cachés
     private var baseCache: Bitmap? = null
     private var inkCache: Bitmap? = null
@@ -297,7 +325,7 @@ class DrawingView(context: Context) : View(context) {
             a != MotionEvent.ACTION_HOVER_EXIT
         ) return@listener
         if (!PalmRejection.isStylusTool(ev.getToolType(0))) return@listener
-        if (mode != Mode.NONE) return@listener
+        if (mode != Mode.NONE || visibility != VISIBLE) return@listener
         val show = a != MotionEvent.ACTION_HOVER_EXIT && wantsEraser(ev, 0) && eraserMode == EraserMode.CIRCLE
         getLocationInWindow(locationInWindow)
         if (show) {
@@ -335,6 +363,9 @@ class DrawingView(context: Context) : View(context) {
         baseCache?.recycle()
         inkCache?.recycle()
         overview?.recycle()
+        liveLayer?.recycle()
+        liveLayer = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        liveLayerDirty = false
         baseCache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         inkCache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val s = viewport.fitScale
@@ -353,6 +384,7 @@ class DrawingView(context: Context) : View(context) {
 
     /** Regenera las cachés completas para la matriz actual. */
     private fun rebuildCaches() {
+        cachesStale = false
         cacheMatrix.set(viewport.pageToView)
         renderLayer(Layer.BASE, null)
         renderLayer(Layer.INK, null)
@@ -428,11 +460,15 @@ class DrawingView(context: Context) : View(context) {
             drawDuringTransform(canvas)
             return
         }
-        baseCache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
         val liveUnder = liveIsUnderInk()
-        if (liveUnder) drawLive(canvas)
-        inkCache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
-        if (!liveUnder) drawLive(canvas)
+        if (cachesStale) {
+            drawStaleCaches(canvas)
+        } else {
+            baseCache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+            if (liveUnder) drawLive(canvas)
+            inkCache?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+        }
+        if (!liveUnder || cachesStale) drawLive(canvas)
 
         drawHighlights(canvas)
         drawSelection(canvas)
@@ -449,6 +485,13 @@ class DrawingView(context: Context) : View(context) {
 
     /** Durante el pellizco: miniatura de fondo + cachés estiradas con la nueva matriz. */
     private fun drawDuringTransform(canvas: Canvas) {
+        drawStaleCaches(canvas)
+        drawHighlights(canvas)
+        drawSelection(canvas)
+    }
+
+    /** Cachés generadas con otro zoom, estiradas a la matriz actual (con la miniatura de fondo). */
+    private fun drawStaleCaches(canvas: Canvas) {
         canvas.drawColor(deskColor)
         overview?.let {
             // miniatura (px) → página → pantalla
@@ -468,8 +511,6 @@ class DrawingView(context: Context) : View(context) {
         baseCache?.let { canvas.drawBitmap(it, 0f, 0f, bitmapPaint) }
         inkCache?.let { canvas.drawBitmap(it, 0f, 0f, bitmapPaint) }
         canvas.restore()
-        drawHighlights(canvas)
-        drawSelection(canvas)
     }
 
     private fun drawHighlights(canvas: Canvas) {
@@ -659,7 +700,37 @@ class DrawingView(context: Context) : View(context) {
         }
     }
 
+    /** ¿El trazo en curso se dibuja por tramos en [liveLayer]? (bolígrafo y pluma opacos) */
+    private fun liveIncremental() = mode == Mode.INK && snappedShape == null &&
+        (activeStyle.tool == InkTool.BALLPOINT || activeStyle.tool == InkTool.FOUNTAIN) &&
+        Color.alpha(activeStyle.color) == 255
+
+    /** Dibuja en la capa del trazo solo los tramos que faltan (desde el último punto dibujado). */
+    private fun drawLiveIncrement() {
+        if (!liveIncremental()) return
+        val bmp = liveLayer ?: return
+        val n = livePoints.size
+        if (n == 0 || liveDrawn >= n) return
+        val from = (liveDrawn - 1).coerceAtLeast(0)
+        val c = Canvas(bmp)
+        c.concat(viewport.pageToView)
+        c.clipRect(pageRect)
+        StrokeRenderer.drawPoints(c, livePoints.subList(from, n), activeStyle, livePaint)
+        liveDrawn = n
+        liveLayerDirty = true
+    }
+
+    private fun clearLiveLayer() {
+        if (liveLayerDirty) liveLayer?.eraseColor(Color.TRANSPARENT)
+        liveLayerDirty = false
+        liveDrawn = 0
+    }
+
     private fun drawLive(canvas: Canvas) {
+        if (liveIncremental()) {
+            liveLayer?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+            return
+        }
         val element: PageElement? = when (mode) {
             Mode.INK -> snappedShape
             Mode.LINE -> liveLine
@@ -719,9 +790,16 @@ class DrawingView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = ev.actionIndex
                 if (PalmRejection.isStylusTool(ev.getToolType(idx))) {
-                    // El lápiz siempre gana sobre cualquier gesto de dedos.
+                    // Entrega inmediata de los eventos del lápiz (sin esperar al próximo cuadro).
+                    requestUnbufferedDispatch(ev)
+                    // El lápiz siempre gana: llegue como DOWN o como POINTER_DOWN, haya o no
+                    // dedos/palma en la pantalla, el trazo empieza en este mismo evento.
                     abortFingerGestures()
-                    if (mode == Mode.NONE) beginPointer(ev, idx, isStylus = true)
+                    if (mode == Mode.NONE) {
+                        beginPointer(ev, idx, isStylus = true)
+                    } else {
+                        InputLog.canvas(ev.eventTime, "lápiz id=${ev.getPointerId(idx)} ignorado: ya hay otro lápiz activo")
+                    }
                 } else {
                     onFingerDown(ev, idx, blocked)
                 }
@@ -775,7 +853,10 @@ class DrawingView(context: Context) : View(context) {
                         // Desde Android 13 el sistema marca con FLAG_CANCELED los toques que detecta como palma.
                         val canceled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             (ev.flags and MotionEvent.FLAG_CANCELED) != 0
-                        if (canceled && mode != Mode.ERASE) cancelActive() else {
+                        if (canceled && mode != Mode.ERASE) {
+                            InputLog.canvas(ev.eventTime, "trazo descartado: FLAG_CANCELED en id=$id")
+                            cancelActive()
+                        } else {
                             when (mode) {
                                 Mode.INK -> if (snappedShape == null) addSamples(ev, idx)
                                 Mode.LINE -> updateLine(ev.getX(idx), ev.getY(idx))
@@ -801,6 +882,7 @@ class DrawingView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                if (isDrawingMode()) InputLog.canvas(ev.eventTime, "ACTION_CANCEL: se descarta el gesto en curso")
                 cancelActive()
                 if (mode == Mode.TRANSFORM) endTransform()
                 pinchCandidate = false
@@ -813,6 +895,11 @@ class DrawingView(context: Context) : View(context) {
 
     private fun onFingerDown(ev: MotionEvent, idx: Int, blocked: Boolean) {
         val palm = StylusInput.palmRejection
+        val id = ev.getPointerId(idx)
+        if (blocked) {
+            InputLog.canvas(ev.eventTime, "dedo id=$id ignorado (lápiz tocando, en hover o hace < 500 ms)")
+            return
+        }
         val fingers = fingerIndices(ev)
         if (fingers.size >= 2) {
             // Un segundo dedo convierte el gesto en pellizco: se descarta lo que hacía el primero.
@@ -823,9 +910,12 @@ class DrawingView(context: Context) : View(context) {
                 pinchId2 = ev.getPointerId(fingers[1])
                 pinchStartCx = centroidX(ev); pinchStartCy = centroidY(ev); pinchStartSpan = span(ev)
                 pinchPrevCx = pinchStartCx; pinchPrevCy = pinchStartCy; pinchPrevSpan = pinchStartSpan
+                InputLog.canvas(ev.eventTime, "dos dedos: posible zoom/desplazamiento")
             }
-        } else if (mode == Mode.NONE && palm.allowFingerDrawing && ev.pointerCount == 1 && !blocked) {
+        } else if (mode == Mode.NONE && palm.allowFingerDrawing && ev.pointerCount == 1) {
             beginPointer(ev, idx, isStylus = false)
+        } else {
+            InputLog.canvas(ev.eventTime, "dedo id=$id: no dibuja (solo gestos de dos dedos)")
         }
     }
 
@@ -859,8 +949,9 @@ class DrawingView(context: Context) : View(context) {
             }
             else -> {
                 mode = Mode.INK
-                onPenDown?.invoke()
+                onInkActiveChanged?.invoke(true)
                 activeStyle = currentStyle
+                clearLiveLayer()
                 snappedShape = null
                 strokeStartTime = ev.eventTime
                 livePoints.clear()
@@ -870,13 +961,29 @@ class DrawingView(context: Context) : View(context) {
                 holdAnchorX = ev.getX(idx)
                 holdAnchorY = ev.getY(idx)
                 restartHoldTimer()
+                drawLiveIncrement() // el primer punto se ve de inmediato
             }
         }
+        InputLog.canvas(
+            ev.eventTime,
+            "${modeLabel()} iniciado: id=${ev.getPointerId(idx)} ${InputLog.tool(ev.getToolType(idx))}" +
+                " (${MotionEvent.actionToString(ev.actionMasked).removePrefix("ACTION_")}, ${ev.pointerCount} puntero(s) en pantalla)",
+        )
         invalidate()
+    }
+
+    private fun modeLabel() = when (mode) {
+        Mode.INK -> "trazo"
+        Mode.LINE -> "línea"
+        Mode.ERASE -> "borrado"
+        Mode.SELECT_LASSO -> "lazo"
+        Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> "edición de selección"
+        else -> mode.name
     }
 
     private fun finishActive() {
         removeCallbacks(holdRunnable)
+        val wasInk = mode == Mode.INK
         when (mode) {
             Mode.INK -> finishStroke()
             Mode.LINE -> finishLine()
@@ -887,14 +994,23 @@ class DrawingView(context: Context) : View(context) {
         mode = Mode.NONE
         activePointerId = NO_POINTER
         livePoints.clear()
+        clearLiveLayer()
         snappedShape = null
         liveLine = null
+        if (wasInk) onInkActiveChanged?.invoke(false)
+        afterGesture()
         reportSelectionRect()
         invalidate()
     }
 
+    /** Si las cachés quedaron con el zoom anterior, se regeneran ahora (después de soltar el lápiz). */
+    private fun afterGesture() {
+        if (cachesStale) post { if (mode == Mode.NONE && cachesStale) { rebuildCaches(); reportSelectionRect(); invalidate() } }
+    }
+
     private fun cancelActive() {
         removeCallbacks(holdRunnable)
+        val wasInk = mode == Mode.INK
         if (mode == Mode.ERASE) {
             lassoPoints.clear() // un lazo anulado no borra nada
             finishErase() // lo que el círculo ya borró se queda borrado (y se puede deshacer)
@@ -905,14 +1021,18 @@ class DrawingView(context: Context) : View(context) {
         lassoPoints.clear()
         snappedShape = null
         liveLine = null
+        clearLiveLayer()
         selTransform = Affine.IDENTITY
+        if (wasInk) onInkActiveChanged?.invoke(false)
+        afterGesture()
         reportSelectionRect()
         invalidate()
     }
 
     private fun abortFingerGestures() {
         if (isDrawingMode() && !activeIsStylus) cancelActive()
-        if (mode == Mode.TRANSFORM) endTransform()
+        // El zoom se corta sin regenerar las cachés aquí (eso demoraría el inicio del trazo).
+        if (mode == Mode.TRANSFORM) endTransform(deferRebuild = true)
         pinchCandidate = false
     }
 
@@ -943,6 +1063,7 @@ class DrawingView(context: Context) : View(context) {
         }
         addPoint(ev.getX(idx), ev.getY(idx), pressureOf(ev, idx, activeIsStylus), ev.eventTime,
             ev.getAxisValue(MotionEvent.AXIS_TILT, idx), ev.getAxisValue(MotionEvent.AXIS_ORIENTATION, idx))
+        drawLiveIncrement()
     }
 
     private fun pressureOf(ev: MotionEvent, idx: Int, isStylus: Boolean) =
@@ -1172,9 +1293,14 @@ class DrawingView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun endTransform() {
+    private fun endTransform(deferRebuild: Boolean = false) {
         mode = Mode.NONE
         pinchCandidate = false
+        if (deferRebuild) {
+            cachesStale = true
+            invalidate()
+            return
+        }
         rebuildCaches() // nitidez para el nuevo zoom
         reportSelectionRect()
         invalidate()

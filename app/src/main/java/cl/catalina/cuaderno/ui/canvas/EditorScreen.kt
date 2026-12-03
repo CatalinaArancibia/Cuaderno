@@ -52,7 +52,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import android.view.View
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cl.catalina.cuaderno.ink.DrawingView
 import cl.catalina.cuaderno.ink.ToolDefaults
@@ -62,6 +65,9 @@ import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.TextElement
 import cl.catalina.cuaderno.recognition.TextConversion
 import androidx.compose.ui.unit.sp
+
+/** El lienzo nativo que crea MainActivity (uno solo para toda la app). */
+val LocalDrawingView = staticCompositionLocalOf<DrawingView> { error("Falta el lienzo (lo provee MainActivity)") }
 
 /** Pantalla del editor: la página, la barra de herramientas flotante y la barra de páginas. */
 @Composable
@@ -98,42 +104,46 @@ fun EditorScreen(
     var showSettings by remember { mutableStateOf(false) }
     var confirmDeletePage by remember { mutableStateOf(false) }
     var showPaper by remember { mutableStateOf(false) }
-    var drawingView by remember { mutableStateOf<DrawingView?>(null) }
 
     Box(Modifier.fillMaxSize()) {
-        AndroidView(
-            factory = { ctx ->
-                DrawingView(ctx).apply {
-                    onElementAdded = vm::addElement
-                    onElementsErased = vm::eraseElements
-                    onUndoGesture = vm::undo
-                    onRedoGesture = vm::redo
-                    onSelectionChanged = vm::setSelection
-                    onSelectionTransformed = vm::replaceElements
-                    onSelectionRect = { selectionRect = it }
-                    onPenDown = vm::onPenDown
-                    onTextTapped = { editingTextId = it }
-                    onHighlightsDismissed = vm::dismissHighlights
-                }.also { drawingView = it }
-            },
-            update = { view ->
-                view.selection = tools.selection
-                view.currentStyle = tools.currentStrokeStyle
-                view.smoothing = tools.smoothing
-                view.eraserMode = tools.eraserMode
-                view.eraserSizeDp = tools.eraserSizeDp
-                view.lineColor = tools.line.color
-                view.lineWidth = tools.line.width
-                view.lineStyle = tools.lineStyle
-                view.shapesEnabled = tools.shapesEnabled
-                view.inputEnabled = page.loaded
-                view.setPaper(nb.paper)
-                view.setElements(page.elements)
-                view.setSelection(selectedIds)
-                view.setHighlights(highlights)
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+        // El lienzo es una View nativa que vive DEBAJO de esta capa de Compose (ver MainActivity):
+        // así recibe la entrada directamente de Android. Aquí solo se le pasan el estado y los callbacks.
+        val view = LocalDrawingView.current
+        DisposableEffect(view) {
+            view.onElementAdded = vm::addElement
+            view.onElementsErased = vm::eraseElements
+            view.onUndoGesture = vm::undo
+            view.onRedoGesture = vm::redo
+            view.onSelectionChanged = vm::setSelection
+            view.onSelectionTransformed = vm::replaceElements
+            view.onSelectionRect = { selectionRect = it }
+            view.onInkActiveChanged = vm::onInkActiveChanged
+            view.onTextTapped = { editingTextId = it }
+            view.onHighlightsDismissed = vm::dismissHighlights
+            view.visibility = View.VISIBLE
+            onDispose {
+                view.visibility = View.INVISIBLE
+                view.clearCallbacks()
+            }
+        }
+        LaunchedEffect(notebookId) { view.resetZoom() }
+        // Se ejecuta tras cada recomposición (como el "update" de AndroidView).
+        SideEffect {
+            view.selection = tools.selection
+            view.currentStyle = tools.currentStrokeStyle
+            view.smoothing = tools.smoothing
+            view.eraserMode = tools.eraserMode
+            view.eraserSizeDp = tools.eraserSizeDp
+            view.lineColor = tools.line.color
+            view.lineWidth = tools.line.width
+            view.lineStyle = tools.lineStyle
+            view.shapesEnabled = tools.shapesEnabled
+            view.inputEnabled = page.loaded
+            view.setPaper(nb.paper)
+            view.setElements(page.elements)
+            view.setSelection(selectedIds)
+            view.setHighlights(highlights)
+        }
 
         val rect = selectionRect
         if (selectedIds.isNotEmpty() && rect != null && !showPanel) {
@@ -201,7 +211,7 @@ fun EditorScreen(
                 canPaste = clipboard.isNotEmpty(),
                 onPaste = vm::paste,
                 onPaper = { showPaper = true },
-                onFitPage = { drawingView?.resetZoom() },
+                onFitPage = { view.resetZoom() },
                 onOpenSettings = { showSettings = true },
                 onOpenDiagnostics = onOpenDiagnostics,
             )

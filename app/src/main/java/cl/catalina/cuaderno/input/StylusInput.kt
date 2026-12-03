@@ -20,6 +20,7 @@ object StylusInput {
 
     fun dispatch(ev: MotionEvent) {
         palmRejection.onMotionEvent(ev)
+        InputLog.window(ev)
         for (l in listeners) l(ev)
     }
 }
