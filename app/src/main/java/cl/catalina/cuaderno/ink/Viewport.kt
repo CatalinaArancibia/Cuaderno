@@ -60,6 +60,15 @@ class Viewport(private val density: Float) {
     /** Escala de "ajustar" que tendría una página de [w] × [h] puntos (para pre-renderizar). */
     fun fitScaleFor(w: Float, h: Float): Float = min((viewW - 2 * side) / w, (viewH - top - side) / h)
 
+    /** Dónde se ve (en pantalla) una página de [w] × [h] puntos con "ajustar" (para la vista previa al pasar página). */
+    fun fitRectFor(w: Float, h: Float): android.graphics.RectF {
+        val s = fitScaleFor(w, h)
+        val left = (viewW - w * s) / 2f
+        val ph = h * s
+        val y0 = if (ph <= viewH - top - side) top + (viewH - top - side - ph) / 2f else top
+        return android.graphics.RectF(left, y0, left + w * s, y0 + ph)
+    }
+
     fun fit() {
         val left = (viewW - pageW * fitScale) / 2f
         pageToView.setScale(fitScale, fitScale)

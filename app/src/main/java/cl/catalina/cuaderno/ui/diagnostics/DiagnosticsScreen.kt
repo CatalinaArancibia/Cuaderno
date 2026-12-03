@@ -77,16 +77,10 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     val log = remember { InputLogView() }
     LaunchedEffect(Unit) {
         var seenLog = -1L
-        var seenLatency = -1L
         while (true) {
             if (InputLog.version != seenLog) {
                 seenLog = InputLog.version
                 log.lines = InputLog.snapshot()
-            }
-            if (InputLog.latencyVersion != seenLatency) {
-                seenLatency = InputLog.latencyVersion
-                log.latencies = InputLog.latencySnapshot()
-                log.notDrawn = InputLog.strokesNotDrawn
             }
             delay(100)
         }
@@ -193,8 +187,6 @@ private fun InfoPanel(state: DiagnosticsState, log: InputLogView, modifier: Modi
             .verticalScroll(rememberScrollState())
             .padding(12.dp),
     ) {
-        LatencySection(log, mono)
-        Spacer(Modifier.height(8.dp))
         Section("Evento")
         if (snap == null) {
             Text("Esperando eventos…", style = mono)
@@ -244,44 +236,6 @@ private fun InfoPanel(state: DiagnosticsState, log: InputLogView, modifier: Modi
 /** Lo que la pantalla muestra de [InputLog], copiado cada 100 ms como máximo. */
 private class InputLogView {
     var lines by mutableStateOf<List<String>>(emptyList())
-    var latencies by mutableStateOf<List<InputLog.Latency>>(emptyList())
-    var notDrawn by mutableIntStateOf(0)
-}
-
-@Composable
-private fun LatencySection(log: InputLogView, mono: androidx.compose.ui.text.TextStyle) {
-    Section("Latencia del lápiz (medida en el editor)")
-    val list = log.latencies
-    val last = list.lastOrNull()
-    if (last == null) {
-        Text(
-            "Escribe unos trazos en un cuaderno y vuelve aquí.\n" +
-                "Mide desde que el lápiz toca la pantalla (event.eventTime del DOWN) hasta el primer " +
-                "onDraw del lienzo que ya muestra ese punto.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-    } else {
-        Text(
-            "latencia del primer punto: ${last.totalMs} ms",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = if (last.totalMs > 50) EraserColor else FingerColor,
-        )
-        val recent = list.takeLast(10)
-        Text(
-            buildString {
-                appendLine("  entrega del sistema (toque → app): ${last.deliveryMs} ms")
-                appendLine("  dentro de la app (app → onDraw):   ${last.appMs} ms")
-                appendLine("últimos ${recent.size}: promedio ${recent.map { it.totalMs }.average().toLong()} ms · máx ${recent.maxOf { it.totalMs }} ms")
-                append("detalle (ms, el último a la derecha): ${recent.joinToString(" ") { it.totalMs.toString() }}")
-            },
-            style = mono,
-        )
-    }
-    if (log.notDrawn > 0) {
-        Text("toques del lápiz en el lienzo sin primer punto dibujado: ${log.notDrawn}", style = mono, color = EraserColor)
-    }
-    TextButton(onClick = InputLog::clearLatency) { Text("Reiniciar mediciones") }
 }
 
 @Composable

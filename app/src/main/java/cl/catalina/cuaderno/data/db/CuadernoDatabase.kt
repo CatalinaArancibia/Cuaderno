@@ -18,8 +18,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         CategoryEntity::class, NotebookEntity::class, PageEntity::class, ElementEntity::class,
         PageIndexEntity::class, PageTextFts::class,
+        OutlineEntity::class, StickerEntity::class, TemplateEntity::class, RecordingEntity::class,
     ],
-    version = 3,
+    version = CuadernoDatabase.VERSION,
     exportSchema = true,
 )
 abstract class CuadernoDatabase : RoomDatabase() {
@@ -27,15 +28,18 @@ abstract class CuadernoDatabase : RoomDatabase() {
     abstract fun pageDao(): PageDao
     abstract fun elementDao(): ElementDao
     abstract fun searchDao(): SearchDao
+    abstract fun extrasDao(): ExtrasDao
 
     companion object {
         const val FILE_NAME = "cuaderno.db"
+        /** Versión del esquema (súbela junto con una Migration nueva). */
+        const val VERSION = 4
 
         fun build(context: Context): CuadernoDatabase =
             Room.databaseBuilder(context, CuadernoDatabase::class.java, FILE_NAME)
                 // WAL: las escrituras no bloquean las lecturas y son más resistentes a cierres bruscos.
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
 
         /** v1 → v2 (Fase 8): tablas del índice de búsqueda. No toca los datos existentes. */
@@ -62,5 +66,30 @@ abstract class CuadernoDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `pages` ADD COLUMN `height` REAL NOT NULL DEFAULT 842.0")
             }
         }
+
+        /**
+         * v3 → v4 (Fases 15–19): tablas del esquema del cuaderno, stickers, plantillas y grabaciones.
+         * Además, los cuadernos existentes quedan con dirección de páginas HORIZONTAL (la que usaban;
+         * antes el valor por defecto era VERTICAL, pero no se usaba).
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // SQL copiado de app/schemas/.../4.json para que coincida exacto con lo que espera Room.
+                SCHEMA_4_SQL.forEach(db::execSQL)
+                db.execSQL("UPDATE notebooks SET pageDirection = 'HORIZONTAL'")
+                // Reindexar todo una vez: ahora el índice incluye el texto de imágenes y PDFs escaneados (OCR).
+                db.execSQL("UPDATE page_index SET indexedAt = 0")
+            }
+        }
+
+        private val SCHEMA_4_SQL = listOf<String>(
+            "CREATE TABLE IF NOT EXISTS `outline` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `notebookId` INTEGER NOT NULL, `pageId` INTEGER NOT NULL, `title` TEXT NOT NULL, `level` INTEGER NOT NULL, `position` INTEGER NOT NULL, FOREIGN KEY(`notebookId`) REFERENCES `notebooks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`pageId`) REFERENCES `pages`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            "CREATE INDEX IF NOT EXISTS `index_outline_notebookId` ON `outline` (`notebookId`)",
+            "CREATE INDEX IF NOT EXISTS `index_outline_pageId` ON `outline` (`pageId`)",
+            "CREATE TABLE IF NOT EXISTS `stickers` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `file` TEXT NOT NULL, `thumb` TEXT NOT NULL, `favorite` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS `templates` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `paperType` TEXT NOT NULL, `paperColor` TEXT NOT NULL, `width` REAL NOT NULL, `height` REAL NOT NULL, `file` TEXT NOT NULL, `thumb` TEXT NOT NULL, `createdAt` INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS `recordings` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `notebookId` INTEGER NOT NULL, `file` TEXT NOT NULL, `startedAt` INTEGER NOT NULL, `durationMs` INTEGER NOT NULL, FOREIGN KEY(`notebookId`) REFERENCES `notebooks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+            "CREATE INDEX IF NOT EXISTS `index_recordings_notebookId` ON `recordings` (`notebookId`)",
+        )
     }
 }

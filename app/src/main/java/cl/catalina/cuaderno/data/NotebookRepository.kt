@@ -40,6 +40,7 @@ class NotebookRepository(
     appScope: CoroutineScope,
 ) {
     private val lib = db.libraryDao()
+    private val audioDir = java.io.File(context.filesDir, "audio")
     private val pageDao = db.pageDao()
     private val elementDao = db.elementDao()
     val files = FileStore(context)
@@ -87,17 +88,20 @@ class NotebookRepository(
         prefs.edit().putBoolean("seeded", true).apply()
     }
 
-    suspend fun createCategory(name: String) {
-        lib.insertCategory(CategoryEntity(name = name.trim(), position = lib.maxCategoryPosition() + 1))
+    /** Crea una carpeta; con [parentId] es una subcarpeta (Fase 16). */
+    suspend fun createCategory(name: String, parentId: Long? = null) {
+        lib.insertCategory(CategoryEntity(name = name.trim(), position = lib.maxChildPosition(parentId) + 1, parentId = parentId))
     }
 
     suspend fun renameCategory(id: Long, name: String) = lib.renameCategory(id, name.trim())
 
     suspend fun setCategoryCollapsed(id: Long, collapsed: Boolean) = lib.setCollapsed(id, collapsed)
 
-    /** Mueve la categoría [delta] lugares (-1 = subir, +1 = bajar). */
+    /** Mueve la carpeta [delta] lugares (-1 = subir, +1 = bajar) entre sus hermanas. */
     suspend fun moveCategory(id: Long, delta: Int) = db.withTransaction {
-        val list = lib.categories().toMutableList()
+        val all = lib.categories()
+        val parent = all.firstOrNull { it.id == id }?.parentId
+        val list = all.filter { it.parentId == parent }.toMutableList()
         val i = list.indexOfFirst { it.id == id }
         val j = i + delta
         if (i < 0 || j !in list.indices) return@withTransaction
@@ -105,8 +109,54 @@ class NotebookRepository(
         lib.updateCategories(list.mapIndexed { pos, c -> c.copy(position = pos) })
     }
 
-    /** Sus cuadernos quedan "sin categoría" (la clave foránea los pone en null). */
-    suspend fun deleteCategory(id: Long) = lib.deleteCategory(id)
+    /** Sus subcarpetas y cuadernos pasan a la carpeta de arriba (o quedan "sin categoría"). */
+    suspend fun deleteCategory(id: Long) = db.withTransaction {
+        val parent = lib.category(id)?.parentId
+        lib.reparentChildren(id, parent)
+        lib.moveNotebooksOf(id, parent)
+        lib.deleteCategory(id)
+    }
+
+    // ------------------------------------------------------------------ esquema del cuaderno (Fase 16)
+
+    private val extras get() = db.extrasDao()
+
+    fun outlineFlow(notebookId: Long) = extras.outlineFlow(notebookId)
+
+    suspend fun addOutline(notebookId: Long, pageId: Long, title: String, level: Int) {
+        extras.insertOutline(
+            cl.catalina.cuaderno.data.db.OutlineEntity(
+                notebookId = notebookId, pageId = pageId, title = title.trim(), level = level.coerceIn(1, 3),
+                position = extras.maxOutlinePosition(notebookId) + 1,
+            ),
+        )
+    }
+
+    suspend fun updateOutline(item: cl.catalina.cuaderno.data.db.OutlineEntity) = extras.updateOutline(item)
+
+    suspend fun deleteOutline(id: Long) = extras.deleteOutline(id)
+
+    // ------------------------------------------------------------------ grabaciones (Fase 19)
+
+    fun recordingsFlow(notebookId: Long) = extras.recordingsFlow(notebookId)
+
+    suspend fun addRecording(notebookId: Long, file: String, startedAt: Long, durationMs: Long) =
+        extras.insertRecording(cl.catalina.cuaderno.data.db.RecordingEntity(notebookId = notebookId, file = file, startedAt = startedAt, durationMs = durationMs))
+
+    suspend fun deleteRecording(id: Long) = withContext(Dispatchers.IO) {
+        val r = extras.recording(id) ?: return@withContext
+        extras.deleteRecording(id)
+        java.io.File(audioDir, r.file).delete()
+    }
+
+    /** Borra audios sin grabación en la base de datos (p. ej., de cuadernos eliminados), con más de 1 h. */
+    suspend fun cleanUnusedAudio() = withContext(Dispatchers.IO) {
+        val used = extras.recordingFiles().toHashSet()
+        val limit = System.currentTimeMillis() - 60 * 60 * 1000L
+        audioDir.listFiles()?.forEach { f ->
+            if (f.name !in used && f.lastModified() < limit) f.delete()
+        }
+    }
 
     suspend fun createNotebook(name: String, categoryId: Long?, cover: Cover, paper: PaperSpec): Long = db.withTransaction {
         val now = System.currentTimeMillis()
@@ -171,9 +221,16 @@ class NotebookRepository(
                     updatedAt = now,
                 ),
             )
+            val pageMap = HashMap<Long, Long>()
             for (page in pageDao.pages(id)) {
                 val newPageId = pageDao.insert(page.copy(id = 0, notebookId = newId, updatedAt = now))
+                pageMap[page.id] = newPageId
                 copyElements(page.id, newPageId)
+            }
+            // El esquema también se copia, apuntando a las páginas nuevas.
+            for (o in db.extrasDao().outline(id)) {
+                val target = pageMap[o.pageId] ?: continue
+                db.extrasDao().insertOutline(o.copy(id = 0, notebookId = newId, pageId = target))
             }
             newId
         }
@@ -259,11 +316,29 @@ class NotebookRepository(
         pageDao.clearPaperOverrides(notebookId)
     }
 
+    suspend fun setPageDirection(notebookId: Long, vertical: Boolean) =
+        lib.setPageDirection(notebookId, if (vertical) "VERTICAL" else "HORIZONTAL")
+
     fun setLastPage(notebookId: Long, index: Int) = enqueue { lib.setLastPage(notebookId, index) }
 
     // ------------------------------------------------------------------ páginas
 
     fun pagesFlow(notebookId: Long): Flow<List<PageEntity>> = pageDao.pagesFlow(notebookId)
+
+    suspend fun pages(notebookId: Long): List<PageEntity> = pageDao.pages(notebookId)
+
+    suspend fun notebook(id: Long): NotebookEntity? = lib.notebook(id)
+
+    suspend fun page(id: Long): PageEntity? = pageDao.page(id)
+
+    /**
+     * Copia el contenido del registro WAL al archivo principal de la base de datos, para poder
+     * copiarlo entero en un respaldo. Antes espera a que se escriba todo lo pendiente.
+     */
+    suspend fun checkpointDatabase() = withContext(Dispatchers.IO) {
+        flush()
+        db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+    }
 
     /** Inserta una página en blanco en [position]. Devuelve su id. */
     suspend fun addPage(notebookId: Long, position: Int): Long {
@@ -294,6 +369,63 @@ class NotebookRepository(
             pageDao.shiftBack(page.notebookId, page.position)
         }
     }
+
+    /**
+     * Mueve las páginas [ids] (en su orden actual) para que queden juntas a partir de la posición
+     * [toIndex] de la lista final. Sirve para arrastrar una página y para "Mover a…" con varias.
+     */
+    suspend fun movePages(notebookId: Long, ids: List<Long>, toIndex: Int) {
+        flush()
+        db.withTransaction {
+            val all = pageDao.pages(notebookId)
+            val moving = all.filter { it.id in ids }
+            if (moving.isEmpty()) return@withTransaction
+            val rest = all.filterNot { it.id in ids }.toMutableList()
+            rest.addAll(toIndex.coerceIn(0, rest.size), moving)
+            renumber(all, rest)
+        }
+    }
+
+    /** Elimina varias páginas (un cuaderno conserva al menos una). */
+    suspend fun deletePages(notebookId: Long, ids: Collection<Long>) {
+        flush()
+        db.withTransaction {
+            val all = pageDao.pages(notebookId)
+            val keep = all.filterNot { it.id in ids }
+            if (keep.isEmpty()) return@withTransaction
+            for (p in all) if (p.id in ids) pageDao.delete(p.id)
+            renumber(all, keep)
+        }
+    }
+
+    /** Duplica varias páginas: cada copia queda justo después de su original. */
+    suspend fun duplicatePages(notebookId: Long, ids: Collection<Long>) {
+        flush()
+        db.withTransaction {
+            val all = pageDao.pages(notebookId)
+            val now = System.currentTimeMillis()
+            val result = ArrayList<PageEntity>()
+            for (p in all) {
+                result += p
+                if (p.id in ids) {
+                    val newId = pageDao.insert(p.copy(id = 0, position = all.size + result.size, updatedAt = now))
+                    copyElements(p.id, newId)
+                    result += p.copy(id = newId, position = -1)
+                }
+            }
+            renumber(emptyList(), result)
+        }
+    }
+
+    /** Escribe las posiciones 0, 1, 2... según el orden de [ordered] (solo las que cambiaron). */
+    private suspend fun renumber(before: List<PageEntity>, ordered: List<PageEntity>) {
+        val oldPos = before.associate { it.id to it.position }
+        ordered.forEachIndexed { i, p -> if ((oldPos[p.id] ?: p.position) != i) pageDao.setPosition(p.id, i) }
+    }
+
+    /** Marcador de una página (nombre y color); null = quitarlo. */
+    suspend fun setBookmark(pageId: Long, name: String?, color: Int?) =
+        pageDao.setBookmark(pageId, name?.trim()?.takeIf { it.isNotEmpty() }, if (name.isNullOrBlank()) null else color)
 
     private suspend fun copyElements(fromPage: Long, toPage: Long) {
         val copies = elementDao.forPage(fromPage).map { ElementEntity(Ids.next(), toPage, it.type, it.data) }
@@ -333,6 +465,13 @@ class NotebookRepository(
                 pageDao.touch(pageId, now)
             }
         }
+    }
+
+    /** Borra de files/images/ las imágenes que ya no usa ningún elemento (al iniciar la app). */
+    suspend fun cleanUnusedImages() = withContext(Dispatchers.IO) {
+        flush()
+        val used = elementDao.imageData().mapNotNullTo(HashSet()) { ElementCodec.imageFileOf(it) }
+        files.deleteUnusedImages(used)
     }
 
     // ------------------------------------------------------------------ búsqueda (Fase 8)

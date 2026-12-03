@@ -10,7 +10,7 @@ import kotlin.math.sin
 /**
  * Todo lo que puede haber en una página. "sealed" significa que las únicas implementaciones
  * son las de este paquete, así un `when` sobre un PageElement sabe que cubrió todos los casos.
- * (En próximas fases se agregan bloques de texto e imágenes.)
+ * Implementaciones: Stroke, ShapeElement, TextElement e ImageElement.
  */
 sealed interface PageElement {
     /** Id único y creciente; también define el orden de dibujo. */

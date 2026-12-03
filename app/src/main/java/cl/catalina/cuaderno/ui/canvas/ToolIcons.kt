@@ -62,6 +62,18 @@ object ToolIcons {
         "M12,18.1a2.2,2.2 0 1,0 0.01,0z",
     )
 
+    /** Letra "T": herramienta de texto con teclado. */
+    val Text = icon("Text", 0f, "M5,4h14v3.2h-5.4V20h-3.2V7.2H5z")
+
+    /** Marco con montaña y sol: insertar imagen. */
+    val Image = icon(
+        "Image", 0f,
+        "M3,5h18v14H3zM5,7v10h14V7z",
+        "M6,16l4,-5l3,3.6l2,-2.2l3,3.6z",
+        "M14.5,9.5a1.5,1.5 0 1,0 3,0a1.5,1.5 0 1,0 -3,0z",
+        evenOdd = true,
+    )
+
     val Lasso = icon(
         "Lasso", -15f,
         "M12,3c5,0 9,2.7 9,6s-4,6 -9,6s-9,-2.7 -9,-6s4,-6 9,-6zM12,5c-3.9,0 -7,1.8 -7,4s3.1,4 7,4s7,-1.8 7,-4s-3.1,-4 -7,-4z",
@@ -73,6 +85,36 @@ object ToolIcons {
         "Eraser", 45f,
         "M8,2.5h8v11h-8z",
         "M8,14.5h8v5.5a1.5,1.5 0 0,1 -1.5,1.5h-5a1.5,1.5 0 0,1 -1.5,-1.5z",
+    )
+
+    /** Cinta adhesiva: una tira con rayas. */
+    val Tape = icon(
+        "Tape", -20f,
+        "M2.5,8h19v8h-19z M7,9.5h1.2l-2.6,5H4.4z M12.2,9.5h1.2l-2.6,5H9.6z M17.4,9.5h1.2l-2.6,5h-1.2z",
+        evenOdd = true,
+    )
+
+    /** Puntero láser: un lápiz con un punto brillante. */
+    val Laser = icon(
+        "Laser", 45f,
+        "M10.8,10h2.4v12.5h-2.4z",
+        "M12,3.2a2.6,2.6 0 1,0 0.01,0z",
+        "M11.4,0h1.2v1.6h-1.2z M16.2,5.2h1.6v1.2h-1.6z M6.2,5.2h1.6v1.2H6.2z",
+    )
+
+    /** Regla con marcas. */
+    val Ruler = icon(
+        "Ruler", 45f,
+        "M8.5,1h7v22h-7z M8.5,4h3.5v1h-3.5z M8.5,7h2.2v1h-2.2z M8.5,10h3.5v1h-3.5z M8.5,13h2.2v1h-2.2z M8.5,16h3.5v1h-3.5z M8.5,19h2.2v1h-2.2z",
+        evenOdd = true,
+    )
+
+    /** Lupa. */
+    val Magnifier = icon(
+        "Magnifier", 0f,
+        "M10,3a7,7 0 1,0 0.01,0z M10,5.2a4.8,4.8 0 1,1 -0.01,0z",
+        "M14.6,16.2l1.6,-1.6l5.6,5.6l-1.6,1.6z",
+        evenOdd = true,
     )
 
     val Undo = icon(

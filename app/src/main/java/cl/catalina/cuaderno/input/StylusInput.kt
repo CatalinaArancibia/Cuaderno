@@ -20,12 +20,6 @@ object StylusInput {
 
     fun dispatch(ev: MotionEvent) {
         palmRejection.onMotionEvent(ev)
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
-                if (PalmRejection.isStylusTool(ev.getToolType(ev.actionIndex))) InputLog.stylusDownArrived(ev.eventTime)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL ->
-                if (PalmRejection.isStylusTool(ev.getToolType(ev.actionIndex))) InputLog.stylusUpArrived()
-        }
         InputLog.window(ev) // no hace nada si el diagnóstico no está registrando
         for (l in listeners) l(ev)
     }

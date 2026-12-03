@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-
-    <style name="Theme.Cuaderno" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- Fondo de la ventana mientras arranca la app (antes de que dibuje Compose). -->
+    <style name="Theme.Cuaderno" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fondo_ventana</item>
+    </style>
 </resources>

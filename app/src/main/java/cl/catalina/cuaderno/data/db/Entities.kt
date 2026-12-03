@@ -54,8 +54,8 @@ data class NotebookEntity(
     val paperColor: String,
     /** Nombre del PDF de origen en files/pdfs/ (Fase 9). */
     val sourcePdf: String? = null,
-    /** "VERTICAL" o "HORIZONTAL" (Fase 15). */
-    val pageDirection: String = "VERTICAL",
+    /** Dirección de páginas (Fase 15): "HORIZONTAL" = pasar hojas hacia el lado; "VERTICAL" = hacia arriba. */
+    val pageDirection: String = "HORIZONTAL",
     val lastPageIndex: Int = 0,
     val createdAt: Long,
     val updatedAt: Long,
@@ -159,4 +159,74 @@ class PageIndexEntity(
 class PageTextFts(
     @PrimaryKey @ColumnInfo(name = "rowid") val rowId: Long,
     val normalized: String,
+)
+
+/**
+ * Esquema del cuaderno (Fase 16): títulos jerárquicos (nivel 1 a 3) enlazados a una página.
+ * Si se borra la página o el cuaderno, sus títulos se borran solos.
+ */
+@Entity(
+    tableName = "outline",
+    foreignKeys = [
+        ForeignKey(entity = NotebookEntity::class, parentColumns = ["id"], childColumns = ["notebookId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = PageEntity::class, parentColumns = ["id"], childColumns = ["pageId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("notebookId"), Index("pageId")],
+)
+data class OutlineEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val notebookId: Long,
+    val pageId: Long,
+    val title: String,
+    /** 1, 2 o 3. */
+    val level: Int,
+    val position: Int,
+)
+
+/**
+ * Sticker propio (Fase 17): elementos guardados en files/stickers/[file] y su miniatura [thumb].
+ */
+@Entity(tableName = "stickers")
+data class StickerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val file: String,
+    val thumb: String,
+    val favorite: Boolean = false,
+    val createdAt: Long,
+)
+
+/**
+ * Plantilla propia (Fase 17): hoja + elementos de una página, guardados en files/templates/[file].
+ */
+@Entity(tableName = "templates")
+data class TemplateEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val paperType: String,
+    val paperColor: String,
+    val width: Float,
+    val height: Float,
+    val file: String,
+    val thumb: String,
+    val createdAt: Long,
+)
+
+/**
+ * Grabación de audio de un cuaderno (Fase 19). [startedAt] es la hora (ms desde 1970) en que
+ * empezó: los trazos hechos mientras grababa se sincronizan comparando su hora con esta.
+ */
+@Entity(
+    tableName = "recordings",
+    foreignKeys = [
+        ForeignKey(entity = NotebookEntity::class, parentColumns = ["id"], childColumns = ["notebookId"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index("notebookId")],
+)
+data class RecordingEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val notebookId: Long,
+    val file: String,
+    val startedAt: Long,
+    val durationMs: Long,
 )

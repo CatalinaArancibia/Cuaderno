@@ -6,18 +6,14 @@ import android.view.MotionEvent
 import java.util.Locale
 
 /**
- * Registro de la secuencia de entrada y medición de latencia, para la pantalla de diagnóstico.
+ * Registro de la secuencia de entrada, para la pantalla de diagnóstico.
  *
- * 1) Registro de texto: cada evento crudo de la ventana ("win").
+ * Registro de texto: cada evento crudo de la ventana ("win").
  *    - Solo registra si [recording] es true: la pantalla de diagnóstico lo activa mientras está
  *      abierta. Si no, cada llamada sale en la primera línea.
  *    - Se guarda en un buffer circular de [MAX] líneas, SIN estado observado por Compose:
  *      escribir no provoca recomposiciones. La pantalla lo lee con [snapshot] como máximo
  *      10 veces por segundo y solo copia si cambió [version].
- *
- * 2) Latencia del primer punto (siempre activa: son unos pocos números, sin textos).
- *    Mide desde event.eventTime del DOWN del lápiz hasta el primer onDraw del lienzo que ya
- *    incluye ese punto, separando "entrega" (sistema → app) de "app" (app → onDraw).
  *
  * Todo ocurre en el hilo principal: no necesita sincronización.
  */
@@ -115,100 +111,5 @@ object InputLog {
     private fun replaceLast(l: String) {
         ring[(head - 1 + MAX) % MAX] = l
         version++
-    }
-
-    // ------------------------------------------------------------------ latencia del primer punto
-
-    /** Una medición: total = entrega + app (ms). */
-    data class Latency(val totalMs: Long, val deliveryMs: Long, val appMs: Long)
-
-    private const val LAT_MAX = 20
-    private val latencies = arrayOfNulls<Latency>(LAT_MAX)
-    private var latHead = 0
-    private var latCount = 0
-
-    /** true mientras el lienzo está visible (lo mantiene DrawingView): solo entonces se mide. */
-    var measuring = false
-
-    /** Toques del lápiz que llegaron al lienzo pero cuyo primer punto nunca se dibujó. */
-    var strokesNotDrawn = 0
-        private set
-
-    /** Cambia con cada medición nueva. */
-    var latencyVersion = 0L
-        private set
-
-    private var pendingEventTime = -1L  // eventTime del DOWN del lápiz que aún no se dibuja
-    private var pendingReceivedAt = 0L  // cuándo llegó a la app (uptimeMillis)
-    private var pendingQueued = false   // el lienzo ya inició el trazo y pidió invalidate()
-    private var pendingCanvasGot = false // el DOWN llegó al lienzo (no a un botón de la barra)
-
-    /** StylusInput: llegó a la ventana el DOWN de un lápiz (lo primero que ve la app). */
-    fun stylusDownArrived(eventTime: Long) {
-        if (!measuring) return
-        if (pendingEventTime >= 0 && pendingCanvasGot) strokesNotDrawn++ // el anterior nunca se dibujó
-        pendingEventTime = eventTime
-        pendingReceivedAt = SystemClock.uptimeMillis()
-        pendingQueued = false
-        pendingCanvasGot = false
-    }
-
-    /** StylusInput: se levantó el lápiz. Si su primer punto no se dibujó, se cuenta. */
-    fun stylusUpArrived() {
-        if (pendingEventTime >= 0) {
-            if (pendingCanvasGot) strokesNotDrawn++
-            pendingEventTime = -1
-            latencyVersion++
-        }
-    }
-
-    /** Lienzo: le llegó el DOWN del lápiz (si no llega, el toque fue a un botón de la barra). */
-    fun canvasGotStylusDown(eventTime: Long) {
-        if (eventTime == pendingEventTime) pendingCanvasGot = true
-    }
-
-    /** Lienzo: inició un trazo con este DOWN y ya dibujó su primer punto en la capa en vivo. */
-    fun firstPointQueued(eventTime: Long) {
-        if (eventTime == pendingEventTime) pendingQueued = true
-    }
-
-    /** Lienzo: comienzo de onDraw. Si hay un primer punto pendiente, este cuadro lo muestra. */
-    fun onCanvasDraw() {
-        if (!pendingQueued || pendingEventTime < 0) return
-        val now = SystemClock.uptimeMillis()
-        add(
-            Latency(
-                totalMs = now - pendingEventTime,
-                deliveryMs = pendingReceivedAt - pendingEventTime,
-                appMs = now - pendingReceivedAt,
-            ),
-        )
-        pendingEventTime = -1
-        pendingQueued = false
-    }
-
-    private fun add(l: Latency) {
-        latencies[latHead] = l
-        latHead = (latHead + 1) % LAT_MAX
-        if (latCount < LAT_MAX) latCount++
-        latencyVersion++
-    }
-
-    /** Mediciones, la más reciente al final. */
-    fun latencySnapshot(): List<Latency> {
-        val out = ArrayList<Latency>(latCount)
-        val start = (latHead - latCount + LAT_MAX) % LAT_MAX
-        for (i in 0 until latCount) latencies[(start + i) % LAT_MAX]?.let { out += it }
-        return out
-    }
-
-    fun clearLatency() {
-        latencies.fill(null)
-        latHead = 0
-        latCount = 0
-        strokesNotDrawn = 0
-        pendingEventTime = -1
-        pendingQueued = false
-        latencyVersion++
     }
 }

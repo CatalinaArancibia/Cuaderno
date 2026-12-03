@@ -36,6 +36,11 @@ data class ToolState(
     val textFont: String,
     /** Modo "Embellecer al escribir". */
     val beautify: Boolean,
+    /** Cinta adhesiva (color y alto de la tira). */
+    val tape: ToolStyle = ToolStyle(ToolDefaults.tapePalette[0], ToolDefaults.DEFAULT_TAPE_WIDTH),
+    /** Relleno de las figuras perfectas cerradas, y su opacidad. */
+    val shapeFill: Boolean = false,
+    val shapeFillAlpha: Float = ToolDefaults.DEFAULT_FILL_ALPHA,
 ) {
     val eraserSelected: Boolean get() = selection == ToolSelection.ERASER
 
@@ -46,7 +51,12 @@ data class ToolState(
         get() = styleOf(currentTool).let { StrokeStyle(currentTool, it.color, it.width, nibAngleDeg) }
 
     /** Color y grosor de lo que está elegido (para la muestra de la barra y los favoritos). */
-    val activeStyle: ToolStyle get() = if (selection == ToolSelection.LINE) line else styleOf(currentTool)
+    val activeStyle: ToolStyle
+        get() = when (selection) {
+            ToolSelection.LINE -> line
+            ToolSelection.TAPE -> tape
+            else -> styleOf(currentTool)
+        }
 
     fun withStyle(tool: InkTool, style: ToolStyle) = copy(styles = styles + (tool to style))
 }
@@ -97,6 +107,12 @@ class ToolPreferences(context: Context) {
             textFont = FontCatalog.byKey(prefs.getString("textFont", null) ?: FontCatalog.DEFAULT_KEY).key,
             // El modo embellecer siempre empieza apagado (necesita el modelo y se activa a propósito).
             beautify = false,
+            tape = ToolStyle(
+                color = prefs.getInt("tape.color", ToolDefaults.tapePalette[0]),
+                width = prefs.getFloat("tape.width", ToolDefaults.DEFAULT_TAPE_WIDTH).coerceIn(ToolDefaults.tapeWidthRange),
+            ),
+            shapeFill = prefs.getBoolean("shapeFill", false),
+            shapeFillAlpha = prefs.getFloat("shapeFillAlpha", ToolDefaults.DEFAULT_FILL_ALPHA).coerceIn(0.05f, 1f),
         )
     }
 
@@ -121,6 +137,10 @@ class ToolPreferences(context: Context) {
             putString("line.style", state.lineStyle.name)
             putBoolean("shapesEnabled", state.shapesEnabled)
             putString("textFont", state.textFont)
+            putInt("tape.color", state.tape.color)
+            putFloat("tape.width", state.tape.width)
+            putBoolean("shapeFill", state.shapeFill)
+            putFloat("shapeFillAlpha", state.shapeFillAlpha)
         }.apply() // apply() escribe en segundo plano, sin bloquear la UI
     }
 }

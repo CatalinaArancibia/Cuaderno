@@ -25,14 +25,70 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** Un grupo de la biblioteca. [category] = null es "Sin categoría". */
-data class CategoryGroup(val category: CategoryEntity?, val notebooks: List<NotebookEntity>)
+/**
+ * Un grupo de la biblioteca. [category] = null es "Sin categoría". [depth] = 0 para una categoría,
+ * 1 o más para subcarpetas (Fase 16). [visible] = false si alguna carpeta de arriba está plegada.
+ */
+data class CategoryGroup(
+    val category: CategoryEntity?,
+    val notebooks: List<NotebookEntity>,
+    val depth: Int = 0,
+    val visible: Boolean = true,
+    val canMoveUp: Boolean = false,
+    val canMoveDown: Boolean = false,
+    /** Subcarpetas directas (para el aviso al eliminar). */
+    val childCount: Int = 0,
+)
+
+/**
+ * Ordena las carpetas como árbol (cada una seguida de sus subcarpetas) y devuelve también un
+ * nombre con la ruta ("Semestre 7 › Cálculo") para los selectores.
+ */
+fun categoryTree(cats: List<CategoryEntity>): List<Pair<CategoryEntity, Int>> {
+    val byParent = cats.groupBy { it.parentId }
+    val ids = cats.map { it.id }.toSet()
+    val out = ArrayList<Pair<CategoryEntity, Int>>()
+    fun walk(parent: Long?, depth: Int) {
+        for (c in byParent[parent].orEmpty().sortedBy { it.position }) {
+            if (out.any { it.first.id == c.id }) continue // protección contra ciclos
+            out += c to depth
+            walk(c.id, depth + 1)
+        }
+    }
+    walk(null, 0)
+    // Carpetas cuyo padre ya no existe: se muestran en la raíz.
+    for (c in cats) if (c.parentId != null && c.parentId !in ids && out.none { it.first.id == c.id }) {
+        out += c to 0
+        walk(c.id, 1)
+    }
+    return out
+}
+
+fun categoryPathNames(cats: List<CategoryEntity>): Map<Long, String> {
+    val byId = cats.associateBy { it.id }
+    return cats.associate { c ->
+        val parts = ArrayList<String>()
+        var cur: CategoryEntity? = c
+        var guard = 0
+        while (cur != null && guard++ < 10) { parts.add(0, cur.name); cur = cur.parentId?.let(byId::get) }
+        c.id to parts.joinToString(" › ")
+    }
+}
 
 data class LibraryUiState(
     val groups: List<CategoryGroup> = emptyList(),
     val categories: List<CategoryEntity> = emptyList(),
     val query: String = "",
     val loaded: Boolean = false,
+)
+
+/** Copia de seguridad o restauración en curso, y su resultado. */
+data class BackupUi(
+    val running: String? = null,
+    val result: String? = null,
+    val error: String? = null,
+    /** El respaldo se revisó y está listo: falta reiniciar la app para aplicarlo. */
+    val restoreReady: Boolean = false,
 )
 
 /** Importación de un PDF en curso o con error. */
@@ -66,6 +122,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _content = MutableStateFlow(ContentSearchState())
     val content: StateFlow<ContentSearchState> = _content
 
+    private val _backup = MutableStateFlow(BackupUi())
+    val backup: StateFlow<BackupUi> = _backup
+
     private val _pdfImport = MutableStateFlow(PdfImportState())
     val pdfImport: StateFlow<PdfImportState> = _pdfImport
 
@@ -73,8 +132,24 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         combine(repo.categories, repo.notebooks, query) { cats, notebooks, q ->
             val searching = q.isNotBlank()
             val visible = if (searching) notebooks.filter { it.name.contains(q.trim(), ignoreCase = true) } else notebooks
+            val tree = categoryTree(cats)
+            val byId = cats.associateBy { it.id }
             val groups = buildList {
-                for (c in cats) add(CategoryGroup(c, visible.filter { it.categoryId == c.id }))
+                for ((c, depth) in tree) {
+                    val siblings = cats.filter { it.parentId == c.parentId }.sortedBy { it.position }
+                    val pos = siblings.indexOfFirst { it.id == c.id }
+                    var shown = true
+                    var p = c.parentId?.let(byId::get)
+                    var guard = 0
+                    while (p != null && guard++ < 10) { if (p.collapsed) shown = false; p = p.parentId?.let(byId::get) }
+                    add(
+                        CategoryGroup(
+                            c, visible.filter { it.categoryId == c.id }, depth, shown || searching,
+                            canMoveUp = pos > 0, canMoveDown = pos < siblings.size - 1,
+                            childCount = cats.count { it.parentId == c.id },
+                        ),
+                    )
+                }
                 val loose = visible.filter { it.categoryId == null }
                 if (loose.isNotEmpty()) add(CategoryGroup(null, loose))
             }.let { list -> if (searching) list.filter { it.notebooks.isNotEmpty() } else list }
@@ -123,7 +198,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun setQuery(q: String) { query.value = q }
 
     // Categorías
-    fun createCategory(name: String) = launch { repo.createCategory(name) }
+    fun createCategory(name: String, parentId: Long? = null) = launch { repo.createCategory(name, parentId) }
     fun renameCategory(id: Long, name: String) = launch { repo.renameCategory(id, name) }
     fun toggleCollapsed(c: CategoryEntity) = launch { repo.setCategoryCollapsed(c.id, !c.collapsed) }
     fun moveCategory(id: Long, delta: Int) = launch { repo.moveCategory(id, delta) }
@@ -161,6 +236,40 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    fun createBackup() {
+        if (_backup.value.running != null) return
+        _backup.value = BackupUi(running = "Creando copia de seguridad…")
+        viewModelScope.launch {
+            _backup.value = try {
+                BackupUi(result = "Copia guardada en ${cl.catalina.cuaderno.export.BackupManager.create(getApplication(), repo)}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("Backup", "Falló el respaldo", e)
+                BackupUi(error = "No se pudo crear la copia de seguridad.")
+            }
+        }
+    }
+
+    fun prepareRestore(uri: Uri) {
+        if (_backup.value.running != null) return
+        _backup.value = BackupUi(running = "Revisando la copia de seguridad…")
+        viewModelScope.launch {
+            _backup.value = try {
+                cl.catalina.cuaderno.export.BackupManager.prepareRestore(getApplication(), uri)
+                BackupUi(restoreReady = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                BackupUi(error = e.message ?: "No se pudo leer la copia de seguridad.")
+            }
+        }
+    }
+
+    fun restartToRestore() = cl.catalina.cuaderno.export.BackupManager.restartApp(getApplication())
+
+    fun dismissBackup() { _backup.value = BackupUi() }
 
     fun dismissPdfError() { _pdfImport.value = PdfImportState() }
 

@@ -39,6 +39,19 @@ interface LibraryDao {
     @Query("DELETE FROM categories WHERE id = :id")
     suspend fun deleteCategory(id: Long)
 
+    /** Al borrar una carpeta, sus subcarpetas y cuadernos pasan a la carpeta de arriba. */
+    @Query("UPDATE categories SET parentId = :newParent WHERE parentId = :id")
+    suspend fun reparentChildren(id: Long, newParent: Long?)
+
+    @Query("UPDATE notebooks SET categoryId = :newCategory WHERE categoryId = :id")
+    suspend fun moveNotebooksOf(id: Long, newCategory: Long?)
+
+    @Query("SELECT * FROM categories WHERE id = :id")
+    suspend fun category(id: Long): CategoryEntity?
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM categories WHERE parentId IS :parentId")
+    suspend fun maxChildPosition(parentId: Long?): Int
+
     @Query("SELECT COALESCE(MAX(position), -1) FROM categories")
     suspend fun maxCategoryPosition(): Int
 
@@ -68,6 +81,9 @@ interface LibraryDao {
 
     @Query("UPDATE notebooks SET paperType = :type, paperColor = :color WHERE id = :id")
     suspend fun setPaper(id: Long, type: String, color: String)
+
+    @Query("UPDATE notebooks SET pageDirection = :direction WHERE id = :id")
+    suspend fun setPageDirection(id: Long, direction: String)
 
     @Query("SELECT COUNT(*) FROM notebooks")
     suspend fun notebookCount(): Int
@@ -112,12 +128,21 @@ interface PageDao {
     @Query("UPDATE pages SET paperType = :type, paperColor = :color WHERE id = :id")
     suspend fun setPaper(id: Long, type: String?, color: String?)
 
+    @Query("UPDATE pages SET width = :width, height = :height WHERE id = :id")
+    suspend fun setSize(id: Long, width: Float, height: Float)
+
     @Query("UPDATE pages SET paperType = NULL, paperColor = NULL WHERE notebookId = :notebookId")
     suspend fun clearPaperOverrides(notebookId: Long)
 
     /** Abre un hueco en [from] corriendo una posición las páginas siguientes. */
     @Query("UPDATE pages SET position = position + 1 WHERE notebookId = :notebookId AND position >= :from")
     suspend fun shiftForward(notebookId: Long, from: Int)
+
+    @Query("UPDATE pages SET position = :position WHERE id = :id")
+    suspend fun setPosition(id: Long, position: Int)
+
+    @Query("UPDATE pages SET bookmarkName = :name, bookmarkColor = :color WHERE id = :id")
+    suspend fun setBookmark(id: Long, name: String?, color: Int?)
 
     /** Cierra el hueco que dejó una página eliminada en [from]. */
     @Query("UPDATE pages SET position = position - 1 WHERE notebookId = :notebookId AND position > :from")
@@ -137,6 +162,10 @@ interface ElementDao {
 
     @Query("SELECT MAX(id) FROM elements")
     suspend fun maxId(): Long?
+
+    /** Datos de todas las imágenes (para saber qué archivos de files/images/ se usan). */
+    @Query("SELECT data FROM elements WHERE type = 'image'")
+    suspend fun imageData(): List<ByteArray>
 }
 
 /** El PDF (nombre en files/pdfs/) y la página que van de fondo en una página del cuaderno. */
@@ -201,4 +230,75 @@ interface SearchDao {
            LIMIT 200""",
     )
     suspend fun search(match: String): List<SearchHit>
+}
+
+/** Esquema, stickers, plantillas y grabaciones (Fases 16, 17 y 19). */
+@Dao
+interface ExtrasDao {
+    // Esquema del cuaderno
+    @Query("SELECT * FROM outline WHERE notebookId = :notebookId ORDER BY position, id")
+    fun outlineFlow(notebookId: Long): Flow<List<OutlineEntity>>
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM outline WHERE notebookId = :notebookId")
+    suspend fun maxOutlinePosition(notebookId: Long): Int
+
+    @Insert
+    suspend fun insertOutline(item: OutlineEntity): Long
+
+    @Update
+    suspend fun updateOutline(item: OutlineEntity)
+
+    @Query("DELETE FROM outline WHERE id = :id")
+    suspend fun deleteOutline(id: Long)
+
+    @Query("SELECT * FROM outline WHERE notebookId = :notebookId")
+    suspend fun outline(notebookId: Long): List<OutlineEntity>
+
+    // Stickers
+    @Query("SELECT * FROM stickers ORDER BY favorite DESC, createdAt DESC")
+    fun stickersFlow(): Flow<List<StickerEntity>>
+
+    @Insert
+    suspend fun insertSticker(s: StickerEntity): Long
+
+    @Query("UPDATE stickers SET favorite = :favorite WHERE id = :id")
+    suspend fun setStickerFavorite(id: Long, favorite: Boolean)
+
+    @Query("SELECT * FROM stickers WHERE id = :id")
+    suspend fun sticker(id: Long): StickerEntity?
+
+    @Query("DELETE FROM stickers WHERE id = :id")
+    suspend fun deleteSticker(id: Long)
+
+    // Plantillas
+    @Query("SELECT * FROM templates ORDER BY createdAt DESC")
+    fun templatesFlow(): Flow<List<TemplateEntity>>
+
+    @Insert
+    suspend fun insertTemplate(t: TemplateEntity): Long
+
+    @Query("SELECT * FROM templates WHERE id = :id")
+    suspend fun template(id: Long): TemplateEntity?
+
+    @Query("DELETE FROM templates WHERE id = :id")
+    suspend fun deleteTemplate(id: Long)
+
+    // Grabaciones
+    @Query("SELECT * FROM recordings WHERE notebookId = :notebookId ORDER BY startedAt")
+    fun recordingsFlow(notebookId: Long): Flow<List<RecordingEntity>>
+
+    @Insert
+    suspend fun insertRecording(r: RecordingEntity): Long
+
+    @Query("SELECT * FROM recordings WHERE notebookId = :notebookId")
+    suspend fun recordings(notebookId: Long): List<RecordingEntity>
+
+    @Query("SELECT * FROM recordings WHERE id = :id")
+    suspend fun recording(id: Long): RecordingEntity?
+
+    @Query("DELETE FROM recordings WHERE id = :id")
+    suspend fun deleteRecording(id: Long)
+
+    @Query("SELECT file FROM recordings")
+    suspend fun recordingFiles(): List<String>
 }

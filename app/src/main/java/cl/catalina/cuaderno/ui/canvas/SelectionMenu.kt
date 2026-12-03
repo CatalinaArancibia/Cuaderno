@@ -50,6 +50,16 @@ fun SelectionMenu(
     onConvert: (() -> Unit)? = null,
     /** null = la selección no es un único bloque de texto. */
     onEditText: (() -> Unit)? = null,
+    /** null = la selección no tiene figuras cerradas (círculo, rectángulo, triángulo). */
+    onFill: (() -> Unit)? = null,
+    /** Crear un título del esquema con el texto de la selección (Fase 16). */
+    onOutline: (() -> Unit)? = null,
+    /** Enlazar la selección a una página o a una web (Fase 16). */
+    onLink: (() -> Unit)? = null,
+    /** Guardar la selección como sticker (Fase 17). */
+    onSticker: (() -> Unit)? = null,
+    /** Extraer el texto de la imagen seleccionada (Fase 18). */
+    onOcr: (() -> Unit)? = null,
 ) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var showColors by remember { mutableStateOf(false) }
@@ -81,9 +91,14 @@ fun SelectionMenu(
                     if (onConvert != null) TextButton(onClick = onConvert) { Text("Convertir a texto") }
                     if (onEditText != null) TextButton(onClick = onEditText) { Text("Editar texto") }
                     TextButton(onClick = { showColors = !showColors }) { Text("Color") }
+                    if (onFill != null) TextButton(onClick = onFill) { Text("Relleno") }
                     TextButton(onClick = onCopy) { Text("Copiar") }
                     TextButton(onClick = onCut) { Text("Cortar") }
                     TextButton(onClick = onDuplicate) { Text("Duplicar") }
+                    if (onOutline != null) TextButton(onClick = onOutline) { Text("Título") }
+                    if (onLink != null) TextButton(onClick = onLink) { Text("Enlace") }
+                    if (onSticker != null) TextButton(onClick = onSticker) { Text("Sticker") }
+                    if (onOcr != null) TextButton(onClick = onOcr) { Text("Extraer texto") }
                     if (canPaste) TextButton(onClick = onPaste) { Text("Pegar") }
                     TextButton(onClick = onDelete) {
                         Text("Eliminar", color = MaterialTheme.colorScheme.error)

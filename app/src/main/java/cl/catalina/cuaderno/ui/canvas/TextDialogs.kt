@@ -33,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -120,6 +122,8 @@ fun ConvertTextDialog(
 /** Editar un bloque de texto: contenido, fuente, tamaño y color. Vaciarlo lo elimina. */
 @Composable
 fun TextEditDialog(
+    /** true = texto nuevo escrito con el teclado (cambia el título y el aviso). */
+    isNew: Boolean = false,
     initialText: String,
     initialFont: String,
     initialSize: Float,
@@ -133,16 +137,21 @@ fun TextEditDialog(
     var color by remember { mutableStateOf(initialColor) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Editar texto") },
+        title = { Text(if (isNew) "Nuevo texto" else "Editar texto") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                val focus = remember { FocusRequester() }
+                // Al crear un texto, el teclado se abre de inmediato.
+                if (isNew) LaunchedEffect(Unit) { focus.requestFocus() }
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
+                    placeholder = if (isNew) ({ Text("Escribe aquí") }) else null,
                     textStyle = TextStyle(fontFamily = fontFamilyOf(font), fontSize = 22.sp, color = Color(color)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 96.dp),
+                        .heightIn(min = 96.dp)
+                        .focusRequester(focus),
                 )
                 Spacer(Modifier.height(12.dp))
                 Text("Fuente", style = MaterialTheme.typography.labelLarge)
@@ -158,14 +167,18 @@ fun TextEditDialog(
                         for (c in row) ColorSwatch(color = c, selected = c == color, onClick = { color = c }, size = 30.dp)
                     }
                 }
-                Text(
+                if (!isNew) Text(
                     "Si dejas el texto vacío, el bloque se elimina.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(text, font, size, color) }) { Text("Guardar") } },
+        confirmButton = {
+            TextButton(enabled = !isNew || text.isNotBlank(), onClick = { onSave(text, font, size, color) }) {
+                Text(if (isNew) "Agregar" else "Guardar")
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }

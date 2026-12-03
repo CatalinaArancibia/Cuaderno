@@ -17,9 +17,12 @@ import cl.catalina.cuaderno.search.IndexWorker
 import android.graphics.RectF
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.TextElement
+import cl.catalina.cuaderno.ink.model.ImageElement
+import cl.catalina.cuaderno.ink.ImageCache
 import cl.catalina.cuaderno.recognition.InkLine
 import cl.catalina.cuaderno.recognition.TextConversion
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.delay
 import cl.catalina.cuaderno.input.StylusInput
 import cl.catalina.cuaderno.ink.EraserMode
@@ -57,6 +60,16 @@ data class RecognitionUi(
     val proposal: ConvertProposal? = null,
     /** Aviso breve (p. ej., "No se reconoció texto"). */
     val message: String? = null,
+)
+
+/** Exportación en curso (barra de progreso) y su resultado. */
+data class ExportUi(
+    val running: Boolean = false,
+    val done: Int = 0,
+    val total: Int = 0,
+    /** Dónde quedó el archivo (para avisar), o el error. */
+    val result: String? = null,
+    val error: String? = null,
 )
 
 /** Lo que la UI necesita saber de la página abierta. */
@@ -101,6 +114,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repo = (app as CuadernoApplication).repository
     private val recognizer = (app as CuadernoApplication).recognizer
+    private val extras = (app as CuadernoApplication).extras
+
+    /** Biblioteca de stickers y de plantillas (Fase 17). */
+    val stickers = extras.stickers.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), emptyList())
+    val templates = extras.templates.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000), emptyList())
+    fun stickerThumb(s: cl.catalina.cuaderno.data.db.StickerEntity) = extras.stickerThumb(s)
+    fun templateThumb(t: cl.catalina.cuaderno.data.db.TemplateEntity) = extras.templateThumb(t)
     private val prefs = ToolPreferences(app)
 
     private val _tools = MutableStateFlow(prefs.load())
@@ -131,11 +151,25 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var highlightPageId: Long? = null
     private var highlightQuery = ""
 
+    private val _export = MutableStateFlow(ExportUi())
+    val export: StateFlow<ExportUi> = _export.asStateFlow()
+    private val exporter = cl.catalina.cuaderno.export.Exporter(app, repo)
+
+    /** Esquema (índice) del cuaderno abierto. */
+    private val _outline = MutableStateFlow<List<cl.catalina.cuaderno.data.db.OutlineEntity>>(emptyList())
+    val outline: StateFlow<List<cl.catalina.cuaderno.data.db.OutlineEntity>> = _outline.asStateFlow()
+    /** Texto propuesto para un título nuevo creado desde una selección (abre el diálogo). */
+    private val _outlineDraft = MutableStateFlow<String?>(null)
+    val outlineDraft: StateFlow<String?> = _outlineDraft.asStateFlow()
+
     /** Contenido del portapapeles interno (compartido entre páginas y cuadernos). */
     val clipboard: StateFlow<List<PageElement>> = ElementClipboard.content
 
     private var notebookId: Long? = null
     private var pages: List<PageEntity> = emptyList()
+    /** Todas las páginas del cuaderno, en orden (miniaturas y marcadores). */
+    private val _pageList = MutableStateFlow<List<PageEntity>>(emptyList())
+    val pageList: StateFlow<List<PageEntity>> = _pageList.asStateFlow()
     private var currentPageId: Long? = null
     /** Una página recién creada que hay que mostrar en cuanto aparezca en la lista. */
     private var pendingSelectPageId: Long? = null
@@ -173,6 +207,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         pendingSelectPageId = startPageId
         openJob = viewModelScope.launch {
             val first = repo.notebookFlow(id).first() ?: return@launch
+            launch { repo.outlineFlow(id).collect { _outline.value = it } }
+            watchRecordings(id)
             launch {
                 repo.notebookFlow(id).collect { nb ->
                     _notebook.update { it.copy(notebook = nb) }
@@ -182,6 +218,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             var initial = true
             repo.pagesFlow(id).collect { list ->
                 pages = list
+                _pageList.value = list
                 if (list.isEmpty()) return@collect
                 val pending = pendingSelectPageId
                 val index = when {
@@ -200,6 +237,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun close() {
+        closeAudio()
         if (notebookId != null) IndexWorker.schedule(getApplication())
         if (_notebook.value.notebook?.sourcePdf != null) PdfRenderService.release()
         dismissHighlights()
@@ -210,6 +248,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         currentPageId = null
         pendingSelectPageId = null
         pages = emptyList()
+        _pageList.value = emptyList()
+        _outline.value = emptyList()
+        viewModelScope.launch { cl.catalina.cuaderno.ink.Thumbnails.release() }
         _selection.value = emptySet()
         cancelBeautify()
         _page.value = PageUiState()
@@ -311,6 +352,405 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             repo.deletePage(id)
         }
     }
+
+    // ------------------------------------------------------------------ miniaturas y marcadores (Fase 11)
+
+    /** Ir a una página por su id (desde las miniaturas, marcadores, esquema o hipervínculos). */
+    fun goToPageId(pageId: Long) = selectWhenAvailable(pageId)
+
+    /** Arrastrar páginas en las miniaturas: quedan juntas desde la posición [toIndex]. */
+    fun movePages(ids: List<Long>, toIndex: Int) {
+        val nb = notebookId ?: return
+        viewModelScope.launch { repo.movePages(nb, ids, toIndex) }
+    }
+
+    fun deletePages(ids: Set<Long>) {
+        val nb = notebookId ?: return
+        if (ids.size >= pages.size) return
+        viewModelScope.launch {
+            ids.forEach { histories.remove(it) }
+            repo.deletePages(nb, ids)
+        }
+    }
+
+    fun duplicatePages(ids: Set<Long>) {
+        val nb = notebookId ?: return
+        viewModelScope.launch { repo.duplicatePages(nb, ids) }
+    }
+
+    fun setVerticalPaging(vertical: Boolean) {
+        val nb = notebookId ?: return
+        viewModelScope.launch { repo.setPageDirection(nb, vertical) }
+    }
+
+    /** Marcador de la página actual; nombre vacío = quitarlo. */
+    fun setBookmark(name: String, color: Int) {
+        val id = currentPageId ?: return
+        viewModelScope.launch { repo.setBookmark(id, name, color) }
+    }
+
+    // ------------------------------------------------------------------ esquema e hipervínculos (Fase 16)
+
+    /** Agrega un título del esquema que lleva a la página actual (o a [pageId]). */
+    fun addOutline(title: String, level: Int, pageId: Long? = null) {
+        val nb = notebookId ?: return
+        val target = pageId ?: currentPageId ?: return
+        if (title.isBlank()) return
+        viewModelScope.launch { repo.addOutline(nb, target, title, level) }
+    }
+
+    fun updateOutline(item: cl.catalina.cuaderno.data.db.OutlineEntity) {
+        viewModelScope.launch { repo.updateOutline(item) }
+    }
+
+    fun deleteOutline(id: Long) {
+        viewModelScope.launch { repo.deleteOutline(id) }
+    }
+
+    /** Número de página (desde 1) de un id de página, o null si ya no existe. */
+    fun pageNumberOf(pageId: Long): Int? = pages.indexOfFirst { it.id == pageId }.takeIf { it >= 0 }?.plus(1)
+
+    /**
+     * "Crear título" desde el lazo: usa el texto de los bloques de texto seleccionados o, si hay
+     * escritura a mano, la reconoce con ML Kit. El resultado abre el diálogo del título.
+     */
+    fun outlineFromSelection() {
+        val sel = selectedElements()
+        val texts = sel.filterIsInstance<TextElement>().sortedBy { it.y }.joinToString(" ") { it.text.replace('\n', ' ') }
+        val strokes = sel.filterIsInstance<Stroke>().filter(TextConversion::convertible)
+        if (strokes.isEmpty()) {
+            _outlineDraft.value = texts.trim()
+            return
+        }
+        withModel {
+            viewModelScope.launch {
+                _recognition.update { it.copy(busy = true) }
+                val recognized = recognizeLines(TextConversion.lines(strokes)).joinToString(" ") { it.firstOrNull().orEmpty() }
+                _recognition.update { it.copy(busy = false) }
+                _outlineDraft.value = listOf(texts, recognized).filter { it.isNotBlank() }.joinToString(" ").trim()
+            }
+        }
+    }
+
+    fun clearOutlineDraft() { _outlineDraft.value = null }
+
+    /** Enlaza lo seleccionado a una página del cuaderno ([pageNumber] desde 1) o a una dirección web. */
+    fun createLink(pageNumber: Int?, url: String?) {
+        val sel = selectedElements()
+        if (sel.isEmpty()) return
+        val h = currentHistory() ?: return
+        val b = RectF(sel[0].bounds).also { r -> sel.forEach { r.union(it.bounds) } }
+        b.inset(-3f, -3f)
+        val target = pageNumber?.let { pages.getOrNull(it - 1)?.id }
+        val cleanUrl = url?.trim()?.takeIf { it.isNotEmpty() }?.let { if ("://" in it || it.startsWith("mailto:")) it else "https://$it" }
+        if (target == null && cleanUrl == null) return
+        val link = cl.catalina.cuaderno.ink.model.LinkElement(b.left, b.top, b.width(), b.height(), target, cleanUrl)
+        _selection.value = emptySet()
+        commit(h, h.current + link)
+        showMessage("Enlace creado: tócalo con un dedo para seguirlo")
+    }
+
+    // ------------------------------------------------------------------ stickers y plantillas (Fase 17)
+
+    fun hasSelection() = _selection.value.isNotEmpty()
+
+    fun saveSelectionAsSticker(name: String) {
+        val sel = selectedElements()
+        if (sel.isEmpty()) return
+        viewModelScope.launch {
+            runCatching { extras.saveSticker(name, sel) }
+                .onSuccess { showMessage("Sticker guardado") }
+                .onFailure { showMessage("No se pudo guardar el sticker") }
+        }
+    }
+
+    fun importSticker(uri: android.net.Uri, name: String) {
+        viewModelScope.launch {
+            runCatching { extras.importStickerImage(uri, name) }
+                .onSuccess { showMessage("Sticker agregado a la biblioteca") }
+                .onFailure { if (it is CancellationException) throw it; showMessage("No se pudo leer la imagen") }
+        }
+    }
+
+    /** Inserta el sticker centrado en (cx, cy) y lo deja seleccionado para moverlo. */
+    fun insertSticker(id: Long, cx: Float, cy: Float) {
+        val pageId = currentPageId ?: return
+        viewModelScope.launch {
+            val items = extras.loadSticker(id)
+            if (items.isEmpty() || currentPageId != pageId) return@launch
+            val h = currentHistory() ?: return@launch
+            val b = RectF(items[0].bounds).also { r -> items.forEach { r.union(it.bounds) } }
+            val t = cl.catalina.cuaderno.editor.Affine.translate(cx - b.centerX(), cy - b.centerY())
+            val placed = items.map { ElementTransform.apply(it, t) }
+            commit(h, h.current + placed)
+            _selection.value = placed.mapTo(HashSet()) { it.id }
+            if (_tools.value.selection != ToolSelection.SELECT) updateTools { it.copy(selection = ToolSelection.SELECT) }
+        }
+    }
+
+    fun setStickerFavorite(id: Long, favorite: Boolean) {
+        viewModelScope.launch { extras.setStickerFavorite(id, favorite) }
+    }
+
+    fun deleteSticker(id: Long) {
+        viewModelScope.launch { extras.deleteSticker(id) }
+    }
+
+    /** Guarda la página actual (hoja + elementos) como plantilla. */
+    fun saveTemplate(name: String) {
+        val h = currentHistory() ?: return
+        val nb = _notebook.value
+        val elements = h.current
+        viewModelScope.launch {
+            runCatching { extras.saveTemplate(name, nb.paper, nb.pageWidth, nb.pageHeight, elements) }
+                .onSuccess { showMessage("Plantilla guardada") }
+                .onFailure { showMessage("No se pudo guardar la plantilla") }
+        }
+    }
+
+    /** Agrega después de la actual una página nueva hecha con la plantilla. */
+    fun addPageFromTemplate(templateId: Long) {
+        val nb = notebookId ?: return
+        viewModelScope.launch {
+            val newId = extras.addPageFromTemplate(nb, _notebook.value.pageIndex + 1, templateId) ?: return@launch
+            selectWhenAvailable(newId)
+        }
+    }
+
+    fun deleteTemplate(id: Long) {
+        viewModelScope.launch { extras.deleteTemplate(id) }
+    }
+
+    // ------------------------------------------------------------------ extraer texto / OCR (Fase 18)
+
+    /** null = sin diálogo; busy = reconociendo; text = resultado (puede ser vacío). */
+    data class OcrUi(val busy: Boolean = true, val text: String = "")
+
+    private val _ocr = MutableStateFlow<OcrUi?>(null)
+    val ocr: StateFlow<OcrUi?> = _ocr.asStateFlow()
+
+    fun dismissOcr() { _ocr.value = null }
+
+    /** Extrae el texto de las imágenes seleccionadas. */
+    fun ocrSelection() {
+        val images = selectedElements().filterIsInstance<ImageElement>().sortedBy { it.y }
+        if (images.isEmpty()) return
+        runOcr {
+            images.map { img ->
+                repo.files.imageFile(img.file).let { f ->
+                    cl.catalina.cuaderno.recognition.TextExtractor.recognizeFile(f)?.first?.let(cl.catalina.cuaderno.recognition.TextExtractor::joinLines).orEmpty()
+                }
+            }.filter { it.isNotBlank() }.joinToString("\n\n")
+        }
+    }
+
+    /** Extrae el texto de la página: su fondo de PDF (texto propio u OCR) y sus imágenes. */
+    fun ocrPage() {
+        val nbState = _notebook.value
+        val nb = nbState.notebook ?: return
+        val page = _pageList.value.getOrNull(nbState.pageIndex) ?: return
+        val images = currentHistory()?.current.orEmpty().filterIsInstance<ImageElement>().sortedBy { it.y }
+        runOcr {
+            val parts = ArrayList<String>()
+            val pdfName = nb.sourcePdf
+            val index = page.pdfPageIndex
+            if (pdfName != null && index != null) {
+                cl.catalina.cuaderno.pdf.PdfDocumentReader(repo.files.pdfFile(pdfName)).use { r ->
+                    val own = runCatching { r.textLines(index) }.getOrDefault(emptyList())
+                    if (own.isNotEmpty()) parts += own.joinToString("\n") { it.text }
+                    else {
+                        val bmp = r.renderThumbnail(index, (page.width * 2.5f).toInt())
+                        try {
+                            parts += cl.catalina.cuaderno.recognition.TextExtractor.joinLines(cl.catalina.cuaderno.recognition.TextExtractor.recognize(bmp))
+                        } finally {
+                            bmp.recycle()
+                        }
+                    }
+                }
+            }
+            for (img in images) {
+                cl.catalina.cuaderno.recognition.TextExtractor.recognizeFile(repo.files.imageFile(img.file))?.first
+                    ?.let { parts += cl.catalina.cuaderno.recognition.TextExtractor.joinLines(it) }
+            }
+            parts.filter { it.isNotBlank() }.joinToString("\n\n")
+        }
+    }
+
+    private fun runOcr(work: suspend () -> String) {
+        _ocr.value = OcrUi(busy = true)
+        viewModelScope.launch {
+            val text = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { work() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("EditorViewModel", "OCR falló", e)
+                ""
+            }
+            if (_ocr.value != null) _ocr.value = OcrUi(busy = false, text = text.trim())
+        }
+    }
+
+    // ------------------------------------------------------------------ audio sincronizado (Fase 19)
+
+    data class AudioUi(
+        val recordings: List<cl.catalina.cuaderno.data.db.RecordingEntity> = emptyList(),
+        val recording: Boolean = false,
+        val recordStartedAt: Long = 0L,
+        val selectedId: Long? = null,
+        val playing: Boolean = false,
+        val positionMs: Int = 0,
+        val durationMs: Int = 0,
+        /** Tiempo grabado hasta ahora (se actualiza mientras se graba). */
+        val recordElapsedMs: Long = 0L,
+    )
+
+    private val audioCtl = cl.catalina.cuaderno.audio.AudioController(app)
+    private val _audio = MutableStateFlow(AudioUi())
+    val audio: StateFlow<AudioUi> = _audio.asStateFlow()
+    private var audioTicker: kotlinx.coroutines.Job? = null
+    private var recordingsJob: kotlinx.coroutines.Job? = null
+
+    private fun watchRecordings(notebookId: Long) {
+        recordingsJob?.cancel()
+        recordingsJob = viewModelScope.launch {
+            repo.recordingsFlow(notebookId).collect { list -> _audio.update { it.copy(recordings = list) } }
+        }
+    }
+
+    fun startRecording() {
+        if (notebookId == null || audioCtl.isRecording) return
+        pauseAudio()
+        if (!audioCtl.startRecording()) { showMessage("No se pudo usar el micrófono"); return }
+        _audio.update { it.copy(recording = true, recordStartedAt = audioCtl.recordStartedAt) }
+        startTicker()
+    }
+
+    fun stopRecording() {
+        val nb = notebookId
+        val result = audioCtl.stopRecording()
+        _audio.update { it.copy(recording = false) }
+        if (result == null) { showMessage("La grabación fue demasiado corta"); return }
+        if (nb == null) return
+        viewModelScope.launch { repo.addRecording(nb, result.first, result.second, result.third) }
+    }
+
+    /** Hora (ms desde 1970) del momento que suena, para resaltar los trazos; null si no suena nada. */
+    fun audioClock(): Long? {
+        val a = _audio.value
+        if (!a.playing) return null
+        val rec = a.recordings.firstOrNull { it.id == a.selectedId } ?: return null
+        return rec.startedAt + audioCtl.position
+    }
+
+    fun playRecording(id: Long, fromMs: Int = -1) {
+        val rec = _audio.value.recordings.firstOrNull { it.id == id } ?: return
+        val start = if (fromMs >= 0) fromMs else if (_audio.value.selectedId == id) audioCtl.position else 0
+        val ok = audioCtl.play(rec.file, start) { _audio.update { it.copy(playing = false) } }
+        if (!ok) { showMessage("No se pudo reproducir la grabación"); return }
+        _audio.update { it.copy(selectedId = id, playing = true, durationMs = audioCtl.duration) }
+        startTicker()
+    }
+
+    fun pauseAudio() {
+        audioCtl.pause()
+        _audio.update { it.copy(playing = false) }
+    }
+
+    fun seekAudio(ms: Int) {
+        audioCtl.seekTo(ms)
+        _audio.update { it.copy(positionMs = ms) }
+    }
+
+    fun deleteRecording(id: Long) {
+        if (_audio.value.selectedId == id) {
+            audioCtl.stopPlayback()
+            _audio.update { it.copy(selectedId = null, playing = false, positionMs = 0) }
+        }
+        viewModelScope.launch { repo.deleteRecording(id) }
+    }
+
+    /**
+     * Toque con el dedo con el panel de audio abierto: si se tocó un trazo hecho durante una
+     * grabación, salta a ese momento del audio. Devuelve true si se usó el toque.
+     */
+    fun seekToStrokeAt(px: Float, py: Float): Boolean {
+        val recs = _audio.value.recordings
+        if (recs.isEmpty()) return false
+        val h = currentHistory() ?: return false
+        val stroke = h.current.lastOrNull { it is Stroke && cl.catalina.cuaderno.editor.Geometry.elementHitBySweptCircle(it, px, py, px, py, 8f) } ?: return false
+        val t = stroke.id / 1000L
+        val rec = recs.firstOrNull { t >= it.startedAt && t <= it.startedAt + it.durationMs } ?: run {
+            showMessage("Ese trazo no se hizo durante una grabación")
+            return true
+        }
+        // Empieza un par de segundos antes, para oír el contexto.
+        playRecording(rec.id, ((t - rec.startedAt) - 2000L).coerceAtLeast(0L).toInt())
+        return true
+    }
+
+    private fun startTicker() {
+        if (audioTicker?.isActive == true) return
+        audioTicker = viewModelScope.launch {
+            while (true) {
+                val a = _audio.value
+                if (!a.playing && !a.recording) break
+                _audio.update {
+                    it.copy(
+                        positionMs = if (it.playing) audioCtl.position else it.positionMs,
+                        recordElapsedMs = if (it.recording) System.currentTimeMillis() - it.recordStartedAt else 0L,
+                    )
+                }
+                kotlinx.coroutines.delay(200)
+            }
+        }
+    }
+
+    private fun closeAudio() {
+        if (audioCtl.isRecording) stopRecording()
+        audioCtl.stopPlayback()
+        recordingsJob?.cancel()
+        _audio.value = AudioUi()
+    }
+
+    override fun onCleared() {
+        audioCtl.release()
+        super.onCleared()
+    }
+
+    // ------------------------------------------------------------------ exportar (Fase 12)
+
+    fun exportPagePng() {
+        val nbEntity = _notebook.value.notebook ?: return
+        val page = pages.getOrNull(_notebook.value.pageIndex) ?: return
+        val number = _notebook.value.pageIndex + 1
+        runExport { exporter.pagePng(nbEntity, page, number) }
+    }
+
+    /** Exporta las páginas [from]..[to] (desde 0, incluidas) a PDF. */
+    fun exportPdf(from: Int, to: Int) {
+        val nbEntity = _notebook.value.notebook ?: return
+        runExport {
+            exporter.notebookPdf(nbEntity, from, to) { done, total -> _export.update { it.copy(done = done, total = total) } }
+        }
+    }
+
+    private fun runExport(work: suspend () -> String) {
+        if (_export.value.running) return
+        _export.value = ExportUi(running = true)
+        viewModelScope.launch {
+            _export.value = try {
+                ExportUi(result = "Guardado en ${work()}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                android.util.Log.e("Export", "Falló la exportación", e)
+                ExportUi(error = if (e is OutOfMemoryError) "No hay memoria suficiente. Prueba con menos páginas." else "No se pudo exportar.")
+            }
+        }
+    }
+
+    fun dismissExport() { _export.value = ExportUi() }
 
     private fun selectWhenAvailable(pageId: Long) {
         val index = pages.indexOfFirst { it.id == pageId }
@@ -481,6 +921,52 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectLasso() = updateTools { it.copy(selection = ToolSelection.SELECT) }
 
+    /** Herramienta de texto: tocar la página para escribir con el teclado. */
+    fun selectText() {
+        clearSelection()
+        updateTools { it.copy(selection = ToolSelection.TEXT) }
+    }
+
+    fun selectTape() {
+        clearSelection()
+        updateTools { it.copy(selection = ToolSelection.TAPE) }
+    }
+
+    fun selectLaser() {
+        clearSelection()
+        updateTools { it.copy(selection = ToolSelection.LASER) }
+    }
+
+    fun setShapeFill(on: Boolean) = updateTools { it.copy(shapeFill = on) }
+
+    fun setShapeFillAlpha(a: Float) = updateTools { it.copy(shapeFillAlpha = a.coerceIn(0.05f, 1f)) }
+
+    /** Relleno de las figuras cerradas seleccionadas: si alguna tiene, se quita a todas; si no, se pone. */
+    fun toggleFillSelection() {
+        val shapes = selectedElements().filterIsInstance<cl.catalina.cuaderno.ink.model.ShapeElement>()
+            .filter { it.kind != cl.catalina.cuaderno.ink.model.ShapeKind.LINE && it.kind != cl.catalina.cuaderno.ink.model.ShapeKind.ARROW }
+        if (shapes.isEmpty()) return
+        val remove = shapes.any { it.fillColor != null }
+        val alpha = (_tools.value.shapeFillAlpha * 255).toInt() shl 24
+        replaceElements(shapes.map { s ->
+            cl.catalina.cuaderno.ink.model.ShapeElement(
+                s.kind, s.geometry, s.color, s.width, s.lineStyle, s.highlighter,
+                if (remove) null else alpha or (s.color and 0x00FFFFFF), s.id,
+            )
+        })
+    }
+
+    /** Cinta adhesiva: si alguna está tapada, se destapan todas; si no, se tapan todas. */
+    fun toggleAllTapes() {
+        val tapes = currentHistory()?.current?.filterIsInstance<cl.catalina.cuaderno.ink.model.TapeElement>().orEmpty()
+        if (tapes.isEmpty()) {
+            showMessage("Esta página no tiene cinta adhesiva")
+            return
+        }
+        val hide = tapes.none { it.hidden }
+        replaceElements(tapes.filter { it.hidden != hide }.map { it.copy(hidden = hide) })
+    }
+
     fun setLineStyle(style: LineStyle) = updateTools { it.copy(lineStyle = style) }
 
     fun setShapesEnabled(enabled: Boolean) = updateTools { it.copy(shapesEnabled = enabled) }
@@ -495,12 +981,15 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun setColor(color: Int) = updateTools {
         if (it.selection == ToolSelection.SELECT) clearSelection()
         if (it.selection == ToolSelection.LINE) it.copy(line = it.line.copy(color = color))
+        else if (it.selection == ToolSelection.TAPE) it.copy(tape = it.tape.copy(color = color))
         else it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(color = color)).copy(selection = ToolSelection.INK)
     }
 
     fun setWidth(width: Float) = updateTools {
         if (it.selection == ToolSelection.LINE) {
             it.copy(line = it.line.copy(width = width.coerceIn(ToolDefaults.lineWidthRange)))
+        } else if (it.selection == ToolSelection.TAPE) {
+            it.copy(tape = it.tape.copy(width = width.coerceIn(ToolDefaults.tapeWidthRange)))
         } else {
             val w = width.coerceIn(ToolDefaults.widthRange(it.currentTool))
             it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(width = w))
@@ -708,7 +1197,65 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (texts.isNotEmpty() && present.containsAll(converted)) replaceStrokesWithText(converted, texts)
     }
 
+    // ------------------------------------------------------------------ imágenes (Fase 10)
+
+    /**
+     * Inserta una imagen (de la galería o del portapapeles) centrada en ([cx], [cy]), a lo más del
+     * 60 % del ancho de la página, y la deja seleccionada para moverla o cambiar su tamaño.
+     */
+    fun insertImage(uri: android.net.Uri, cx: Float, cy: Float) {
+        val pageId = currentPageId ?: return
+        viewModelScope.launch {
+            val img = try {
+                repo.files.importImage(uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _recognition.update { it.copy(message = "No se pudo leer la imagen") }
+                return@launch
+            }
+            ImageCache.put(img.name, img.bitmap)
+            if (currentPageId != pageId) return@launch // se cambió de página mientras se copiaba
+            val h = currentHistory() ?: return@launch
+            val nb = _notebook.value
+            val s = minOf(nb.pageWidth * 0.6f / img.bitmap.width, nb.pageHeight * 0.5f / img.bitmap.height, 1f)
+            val w = img.bitmap.width * s
+            val hgt = img.bitmap.height * s
+            val e = ImageElement(
+                file = img.name,
+                x = (cx - w / 2f).coerceIn(0f, (nb.pageWidth - w).coerceAtLeast(0f)),
+                y = (cy - hgt / 2f).coerceIn(0f, (nb.pageHeight - hgt).coerceAtLeast(0f)),
+                width = w,
+                height = hgt,
+            )
+            commit(h, h.current + e)
+            _selection.value = setOf(e.id)
+            if (_tools.value.selection != ToolSelection.SELECT) updateTools { it.copy(selection = ToolSelection.SELECT) }
+        }
+    }
+
+    fun showMessage(text: String) = _recognition.update { it.copy(message = text) }
+
     // ------------------------------------------------------------------ bloques de texto
+
+    /**
+     * Crea un bloque de texto escrito con el teclado, con su primera línea centrada en el punto
+     * tocado (coordenadas de página). Un paso de deshacer.
+     */
+    fun addText(px: Float, py: Float, text: String, font: String, size: Float, color: Int) {
+        if (text.isBlank()) return
+        val h = currentHistory() ?: return
+        val nb = _notebook.value
+        val t = TextElement(
+            text = text.trimEnd(), font = font, size = size, color = color,
+            x = px.coerceIn(0f, nb.pageWidth), y = (py - size * 0.65f).coerceIn(0f, nb.pageHeight),
+        )
+        updateTools { it.copy(textFont = font) }
+        commit(h, h.current + t)
+    }
+
+    /** Color con el que empieza un texto nuevo: el de la herramienta de tinta actual. */
+    val newTextColor: Int get() = _tools.value.styleOf(_tools.value.currentTool).color
 
     fun textElement(id: Long): TextElement? = currentHistory()?.current?.firstOrNull { it.id == id } as? TextElement
 

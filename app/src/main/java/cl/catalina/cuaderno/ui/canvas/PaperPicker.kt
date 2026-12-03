@@ -4,6 +4,7 @@ import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,9 +53,15 @@ fun PaperThumbnail(paper: PaperSpec, selected: Boolean, modifier: Modifier = Mod
             val nc = c.nativeCanvas
             nc.save()
             // Muestra un tercio del ancho de la página, para que el patrón se aprecie.
-            val s = size.width / (PageGeometry.WIDTH / 3f)
-            nc.scale(s, s)
-            nc.translate(0f, -40f)
+            if (paper.type.fullPagePreview) {
+                // Hojas de página completa (pentagrama, Cornell, semanal): se ve la hoja entera.
+                val s = minOf(size.width / PageGeometry.WIDTH, size.height / PageGeometry.HEIGHT)
+                nc.scale(s, s)
+            } else {
+                val s = size.width / (PageGeometry.WIDTH / 3f)
+                nc.scale(s, s)
+                nc.translate(0f, -40f)
+            }
             PaperRenderer.drawPattern(nc, paper, paint)
             nc.restore()
         }
@@ -67,7 +74,10 @@ fun PaperPicker(paper: PaperSpec, onChange: (PaperSpec) -> Unit) {
     Column {
         Text("Tipo", style = MaterialTheme.typography.labelLarge)
         Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+        ) {
             for (t in PaperType.entries) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     PaperThumbnail(

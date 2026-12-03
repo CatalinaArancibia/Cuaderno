@@ -21,12 +21,15 @@ import kotlin.random.Random
 /**
  * Dibuja trazos sobre un Canvas que ya tiene aplicada la transformación página → pantalla.
  * La misma función se usa para el trazo en curso, la caché y las vistas previas,
- * así se ven idénticos en todos lados. Se usa solo desde el hilo principal.
+ * así se ven idénticos en todos lados. Los Path de trabajo son uno por hilo (ThreadLocal): así
+ * también se puede dibujar en segundo plano (miniaturas, exportar) sin chocar con la pantalla.
  */
 object StrokeRenderer {
 
-    private val path = Path()
-    private val path2 = Path()
+    private val tlPath = ThreadLocal.withInitial { Path() }
+    private val tlPath2 = ThreadLocal.withInitial { Path() }
+    private val path: Path get() = tlPath.get()!!
+    private val path2: Path get() = tlPath2.get()!!
     private val srcMode = PorterDuffXfermode(PorterDuff.Mode.SRC)
 
     /**

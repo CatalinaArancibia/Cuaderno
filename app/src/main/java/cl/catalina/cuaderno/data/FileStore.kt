@@ -68,6 +68,52 @@ class FileStore(private val context: Context) {
         return name
     }
 
+    // ------------------------------------------------------------------ imágenes (Fase 10)
+
+    private val imagesDir: File by lazy { File(context.filesDir, "images") }
+
+    /**
+     * Copia una imagen (Photo Picker o portapapeles) a files/images/, reducida a 2048 px como
+     * máximo. Si tiene transparencia se guarda en PNG (para no perderla); si no, en JPEG.
+     * Devuelve el archivo nuevo y el bitmap ya decodificado (para mostrarlo sin releerlo).
+     */
+    suspend fun importImage(uri: Uri): ImportedImage = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("No es una imagen")
+        var sample = 1
+        while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_IMAGE_PX) sample *= 2
+        val decoded = resolver.openInputStream(uri).use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: error("No se pudo leer la imagen")
+        val scale = MAX_IMAGE_PX.toFloat() / max(decoded.width, decoded.height)
+        val bmp = if (scale < 1f) {
+            Bitmap.createScaledBitmap(decoded, (decoded.width * scale).roundToInt(), (decoded.height * scale).roundToInt(), true)
+                .also { if (it !== decoded) decoded.recycle() }
+        } else decoded
+        imagesDir.mkdirs()
+        val png = bmp.hasAlpha()
+        val name = "img_${UUID.randomUUID()}.${if (png) "png" else "jpg"}"
+        File(imagesDir, name).outputStream().use {
+            bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 92, it)
+        }
+        ImportedImage(name, bmp)
+    }
+
+    fun imageFile(name: String): File = File(imagesDir, name)
+
+    /**
+     * Borra las imágenes que ya ningún elemento usa (borradas de la página hace tiempo).
+     * Solo las de más de una hora: una recién insertada quizás aún no se guardó en Room.
+     */
+    fun deleteUnusedImages(used: Set<String>) {
+        val limit = System.currentTimeMillis() - 60 * 60 * 1000L
+        imagesDir.listFiles()?.forEach { f ->
+            if (f.name !in used && f.lastModified() < limit) f.delete()
+        }
+    }
+
     // ------------------------------------------------------------------ PDFs (Fase 9)
 
     // Sin mkdirs() aquí: pdfFile() se usa desde el hilo principal y no debe tocar el disco.
@@ -106,5 +152,9 @@ class FileStore(private val context: Context) {
 
     private companion object {
         const val MAX_COVER_PX = 1200
+        const val MAX_IMAGE_PX = 2048
     }
 }
+
+/** Imagen recién copiada: nombre del archivo en files/images/ y su bitmap. */
+class ImportedImage(val name: String, val bitmap: Bitmap)

@@ -4,6 +4,8 @@
 
     <!-- Solo para descargar (una vez) el modelo de escritura en español de ML Kit. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Grabación de audio sincronizada (Fase 19): se pide solo al tocar "Grabar". -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:name=".CuadernoApplication"

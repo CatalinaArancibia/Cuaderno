@@ -13,6 +13,9 @@ import cl.catalina.cuaderno.data.db.PageIndexEntity
 import cl.catalina.cuaderno.data.db.PageTextFts
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.TextElement
+import cl.catalina.cuaderno.ink.model.ImageElement
+import cl.catalina.cuaderno.recognition.TextExtractor
+import java.io.File
 import cl.catalina.cuaderno.pdf.PdfDocumentReader
 import cl.catalina.cuaderno.recognition.TextConversion
 import kotlinx.coroutines.CancellationException
@@ -98,7 +101,14 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
                             .getOrDefault(emptyList())
                     }.orEmpty()
                     for (l in lines) regions += IndexRegion(l.text, l.bounds.left, l.bounds.top, l.bounds.right, l.bounds.bottom)
+                    // PDF escaneado (o Android < 15): sin texto propio → OCR de la página (Fase 18).
+                    if (lines.isEmpty() && reader != null) {
+                        val page = pageDao.page(pageId)
+                        if (page != null) regions += ocrPdfPage(reader, pdf.pdfPageIndex, page.width)
+                    }
                 }
+                // Texto dentro de las imágenes insertadas (Fase 18).
+                for (img in elements.filterIsInstance<ImageElement>()) regions += ocrImage(app, img)
 
                 val text = regions.joinToString("\n") { it.text }
                 db.withTransaction {
@@ -120,7 +130,42 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         return Result.success()
     }
 
+    private suspend fun ocrPdfPage(reader: PdfDocumentReader, index: Int, pageWidth: Float): List<IndexRegion> = try {
+        val bmp = reader.renderThumbnail(index, (pageWidth * OCR_PDF_SCALE).toInt())
+        try {
+            val k = pageWidth / bmp.width
+            TextExtractor.recognize(bmp).map { l -> IndexRegion(l.text, l.box.left * k, l.box.top * k, l.box.right * k, l.box.bottom * k) }
+        } finally {
+            bmp.recycle()
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "OCR falló en la página $index del PDF", e)
+        emptyList()
+    }
+
+    private suspend fun ocrImage(app: CuadernoApplication, img: ImageElement): List<IndexRegion> = try {
+        val (lines, size) = TextExtractor.recognizeFile(File(File(app.filesDir, "images"), img.file)) ?: (emptyList<cl.catalina.cuaderno.recognition.OcrLine>() to (1 to 1))
+        // Las líneas se ubican dentro del recuadro de la imagen (el giro se aproxima con su contorno).
+        val kx = img.width / size.first
+        val ky = img.height / size.second
+        if (img.rotation == 0f) {
+            lines.map { l -> IndexRegion(l.text, img.x + l.box.left * kx, img.y + l.box.top * ky, img.x + l.box.right * kx, img.y + l.box.bottom * ky) }
+        } else {
+            val b = img.bounds
+            lines.map { l -> IndexRegion(l.text, b.left, b.top, b.right, b.bottom) }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "OCR falló en la imagen ${img.file}", e)
+        emptyList()
+    }
+
     companion object {
+        /** Resolución con que se renderiza una página de PDF para el OCR (px por punto). */
+        private const val OCR_PDF_SCALE = 2.5f
         private const val TAG = "IndexWorker"
         private const val NAME = "indice-busqueda"
         private const val BATCH = 20

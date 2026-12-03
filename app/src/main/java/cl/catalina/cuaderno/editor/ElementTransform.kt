@@ -1,11 +1,14 @@
 package cl.catalina.cuaderno.editor
 
 import cl.catalina.cuaderno.data.Ids
+import cl.catalina.cuaderno.ink.model.ImageElement
 import cl.catalina.cuaderno.ink.model.PageElement
 import cl.catalina.cuaderno.ink.model.ShapeElement
 import cl.catalina.cuaderno.ink.model.ShapeKind
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.TextElement
+import cl.catalina.cuaderno.ink.model.TapeElement
+import cl.catalina.cuaderno.ink.model.LinkElement
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -65,8 +68,15 @@ object ElementTransform {
 
     fun recolor(e: PageElement, color: Int): PageElement = when (e) {
         is Stroke -> Stroke(e.style.copy(color = color), e.points, e.id)
-        is ShapeElement -> ShapeElement(e.kind, e.geometry, color, e.width, e.lineStyle, e.highlighter, e.fillColor, e.id)
+        // El relleno toma el color nuevo y conserva su transparencia.
+        is ShapeElement -> ShapeElement(
+            e.kind, e.geometry, color, e.width, e.lineStyle, e.highlighter,
+            e.fillColor?.let { (it and 0xFF000000.toInt()) or (color and 0x00FFFFFF) }, e.id,
+        )
         is TextElement -> e.copy(color = color)
+        is ImageElement -> e // una imagen no tiene color de tinta
+        is TapeElement -> e.copy(color = color)
+        is LinkElement -> e
     }
 
     private fun transformed(e: PageElement, t: Affine, id: Long): PageElement = when (e) {
@@ -97,6 +107,23 @@ object ElementTransform {
             x = t.mapX(e.x, e.y), y = t.mapY(e.x, e.y),
             size = e.size * t.scale, rotation = e.rotation + t.rotationDeg, id = id,
         )
+        // La imagen también gira alrededor de su esquina superior izquierda.
+        is ImageElement -> e.copy(
+            x = t.mapX(e.x, e.y), y = t.mapY(e.x, e.y),
+            width = e.width * t.scale, height = e.height * t.scale,
+            rotation = e.rotation + t.rotationDeg, id = id,
+        )
+        is TapeElement -> e.copy(
+            x1 = t.mapX(e.x1, e.y1), y1 = t.mapY(e.x1, e.y1),
+            x2 = t.mapX(e.x2, e.y2), y2 = t.mapY(e.x2, e.y2),
+            width = e.width * t.scale, id = id,
+        )
+        // El enlace es un rectángulo recto: se mueve y escala con la selección (sin girar).
+        is LinkElement -> {
+            val xs = floatArrayOf(t.mapX(e.x, e.y), t.mapX(e.x + e.width, e.y), t.mapX(e.x + e.width, e.y + e.height), t.mapX(e.x, e.y + e.height))
+            val ys = floatArrayOf(t.mapY(e.x, e.y), t.mapY(e.x + e.width, e.y), t.mapY(e.x + e.width, e.y + e.height), t.mapY(e.x, e.y + e.height))
+            e.copy(x = xs.min(), y = ys.min(), width = xs.max() - xs.min(), height = ys.max() - ys.min(), id = id)
+        }
     }
 }
 

@@ -24,10 +24,10 @@ import cl.catalina.cuaderno.editor.Affine
 import cl.catalina.cuaderno.editor.ElementTransform
 import cl.catalina.cuaderno.editor.Geometry
 import cl.catalina.cuaderno.editor.ShapeRecognizer
-import cl.catalina.cuaderno.input.InputLog
 import cl.catalina.cuaderno.input.MultiFingerTapDetector
 import cl.catalina.cuaderno.input.PalmRejection
 import cl.catalina.cuaderno.input.StylusInput
+import cl.catalina.cuaderno.ink.model.ImageElement
 import cl.catalina.cuaderno.ink.model.InkTool
 import cl.catalina.cuaderno.ink.model.LineStyle
 import cl.catalina.cuaderno.ink.model.PageElement
@@ -37,6 +37,8 @@ import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.StrokePoint
 import cl.catalina.cuaderno.ink.model.StrokeStyle
 import cl.catalina.cuaderno.ink.model.TextElement
+import cl.catalina.cuaderno.ink.model.TapeElement
+import cl.catalina.cuaderno.ink.model.LinkElement
 import cl.catalina.cuaderno.pdf.PdfBitmap
 import cl.catalina.cuaderno.pdf.PdfPageRef
 import cl.catalina.cuaderno.pdf.PdfRenderService
@@ -83,8 +85,10 @@ class DrawingView(context: Context) : View(context) {
     var onSelectionRect: ((RectF?) -> Unit)? = null
     /** Empezó (true) o terminó (false) un trazo de tinta: para no "embellecer" mientras se escribe. */
     var onInkActiveChanged: ((Boolean) -> Unit)? = null
-    /** Con el lazo, se tocó (sin arrastrar) un bloque de texto: abrir su edición. */
+    /** Con el lazo o la herramienta de texto, se tocó (sin arrastrar) un bloque de texto: abrir su edición. */
     var onTextTapped: ((Long) -> Unit)? = null
+    /** Con la herramienta de texto, se tocó un lugar vacío: crear un texto ahí (coordenadas de página). */
+    var onTextPlace: ((Float, Float) -> Unit)? = null
     /** Se tocó la página con resaltado de búsqueda visible (el resaltado se quita). */
     var onHighlightsDismissed: (() -> Unit)? = null
     var onUndoGesture: (() -> Unit)? = null
@@ -106,6 +110,97 @@ class DrawingView(context: Context) : View(context) {
     var lineStyle: LineStyle = LineStyle.SOLID
     /** Figuras perfectas al mantener el lápiz quieto al final del trazo. */
     var shapesEnabled: Boolean = true
+    /** Opacidad del relleno de las figuras perfectas cerradas (null = sin relleno). */
+    var shapeFillAlpha: Float? = null
+    /** Cinta adhesiva: color y alto de la tira (pt). */
+    var tapeColor: Int = 0xFF8FB8DE.toInt()
+    var tapeWidth: Float = 18f
+    /** Un elemento cambió sin selección (p. ej., se destapó una cinta): mismo id, objeto nuevo. */
+    var onElementChanged: ((PageElement) -> Unit)? = null
+    /** Toque de un dedo que no fue a una cinta ni a un enlace (p. ej., saltar en el audio); coordenadas de página. */
+    var onPageTap: ((Float, Float) -> Boolean)? = null
+    /** Se tocó un hipervínculo con el dedo. */
+    var onLinkTapped: ((LinkElement) -> Unit)? = null
+
+    /** Dirección de páginas del cuaderno (Fase 15): true = se pasan deslizando hacia arriba/abajo. */
+    var verticalPaging: Boolean = false
+
+    /**
+     * Vista previa de la página anterior y la siguiente (miniaturas a la escala de "ajustar"): se
+     * ven junto a la hoja mientras se desliza para pasar de página.
+     */
+    fun setNeighbors(prev: Bitmap?, prevW: Float, prevH: Float, next: Bitmap?, nextW: Float, nextH: Float) {
+        prevBmp = prev; prevSize[0] = prevW; prevSize[1] = prevH
+        nextBmp = next; nextSize[0] = nextW; nextSize[1] = nextH
+    }
+    private var prevBmp: Bitmap? = null
+    private var nextBmp: Bitmap? = null
+    private val prevSize = floatArrayOf(0f, 0f)
+    private val nextSize = floatArrayOf(0f, 0f)
+    /** Ancho en píxeles con que se ve una página de [w] × [h] puntos al "ajustar" (para pedir su miniatura). */
+    fun fitWidthPx(w: Float, h: Float): Int = (w * viewport.fitScaleFor(w, h)).roundToInt().coerceAtLeast(1)
+
+    // ------------------------------------------------------------------ lupa (Fase 15)
+
+    /**
+     * Ventana de escritura ampliada: una franja abajo muestra en grande el recuadro azul de la
+     * página. Lo que escribes en la franja queda en tamaño normal dentro del recuadro.
+     */
+    var magnifierOn: Boolean = false
+        set(value) {
+            if (value == field) return
+            field = value
+            if (value) {
+                // El recuadro empieza arriba a la izquierda de lo que se ve de la página.
+                val visible = RectF(0f, 0f, width.toFloat(), height.toFloat())
+                viewport.viewToPage.mapRect(visible)
+                magBoxX = maxOf(MAG_MARGIN, visible.left + MAG_MARGIN).coerceAtMost(pageRect.width() - magBoxW)
+                magBoxY = maxOf(MAG_MARGIN * 1.5f, visible.top + MAG_MARGIN).coerceAtMost(pageRect.height() - MAG_MARGIN)
+            }
+            updateMagnifier()
+            invalidate()
+        }
+    /** Rectángulo de la franja ampliada en la vista (null = lupa apagada), para ubicar sus botones. */
+    var onMagnifierRect: ((RectF?) -> Unit)? = null
+
+    fun magnifierStep(dir: Int) {
+        magBoxX += dir * magBoxW * 0.6f
+        clampMagBox()
+    }
+
+    fun magnifierNewLine() {
+        magBoxX = MAG_MARGIN
+        magBoxY += magBoxH * MAG_LINE_STEP
+        clampMagBox()
+    }
+
+    /** Más o menos aumento: achica o agranda el recuadro de la página. */
+    fun magnifierZoom(factor: Float) {
+        magBoxW = (magBoxW / factor).coerceIn(MAG_MIN_W, MAG_MAX_W)
+        clampMagBox()
+    }
+
+    private fun clampMagBox() {
+        updateMagnifier()
+        magBoxX = magBoxX.coerceIn(0f, (pageRect.width() - magBoxW).coerceAtLeast(0f))
+        magBoxY = magBoxY.coerceIn(0f, (pageRect.height() - magBoxH).coerceAtLeast(0f))
+        updateMagnifier()
+        invalidate()
+    }
+
+    /** Regla en pantalla (Fase 14). Al mostrarla aparece en el centro de lo visible. */
+    var rulerVisible: Boolean = false
+        set(value) {
+            if (value == field) return
+            field = value
+            if (value) {
+                val c = visiblePageCenter()
+                rulerCx = c[0]
+                rulerCy = c[1]
+                rulerAngle = 0f
+            }
+            invalidate()
+        }
 
     /** false mientras la página se carga: se ignoran los toques para no perder trazos. */
     var inputEnabled: Boolean = true
@@ -120,10 +215,21 @@ class DrawingView(context: Context) : View(context) {
         onSelectionRect = null
         onInkActiveChanged = null
         onTextTapped = null
+        onTextPlace = null
         onHighlightsDismissed = null
         onUndoGesture = null
         onRedoGesture = null
         onSwipePage = null
+        onElementChanged = null
+        onPageTap = null
+        onLinkTapped = null
+        audioClock = null
+        onMagnifierRect = null
+        magnifierOn = false
+        prevBmp = null
+        nextBmp = null
+        rulerVisible = false
+        laserPoints.clear()
         // El lienzo sigue vivo en la biblioteca: se suelta el PDF para no ocupar memoria.
         pdfRef = null
         pdfFull = null
@@ -308,7 +414,8 @@ class DrawingView(context: Context) : View(context) {
     private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val paperPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val deskColor = 0xFFE6E2DA.toInt()
+    /** "Mesa" detrás de la hoja: clara u oscura según el tema (res/values[-night]/colors.xml). */
+    private val deskColor = context.getColor(cl.catalina.cuaderno.R.color.mesa)
     private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         setShadowLayer(6f * density, 0f, 2f * density, 0x40000000)
@@ -329,7 +436,7 @@ class DrawingView(context: Context) : View(context) {
     private val lassoPath = Path()
 
     // Gesto en curso
-    private enum class Mode { NONE, INK, LINE, ERASE, TRANSFORM, SELECT_LASSO, SEL_MOVE, SEL_SCALE, SEL_ROTATE }
+    private enum class Mode { NONE, INK, LINE, ERASE, TRANSFORM, SELECT_LASSO, SEL_MOVE, SEL_SCALE, SEL_ROTATE, TEXT_TAP, TAPE, LASER, RULER }
     private var mode = Mode.NONE
     private var activePointerId = NO_POINTER
     private var activeIsStylus = false
@@ -423,19 +530,28 @@ class DrawingView(context: Context) : View(context) {
         }
     }
 
-    /** Solo se mide la latencia del lápiz mientras el lienzo está a la vista (en el editor). */
-    override fun onVisibilityAggregated(isVisible: Boolean) {
-        super.onVisibilityAggregated(isVisible)
-        InputLog.measuring = isVisible
-    }
-
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         StylusInput.addListener(hoverListener)
+        ImageCache.listeners += imageLoadedListener
+    }
+
+    /** Llegó del disco una imagen que estaba como recuadro gris: se vuelven a dibujar las cachés. */
+    private val imageLoadedListener: () -> Unit = {
+        if (elements.any { it is ImageElement }) rebuildCachesSoon()
+    }
+
+    /** Centro de la parte visible de la página (coordenadas de página), para insertar ahí una imagen. */
+    fun visiblePageCenter(): FloatArray {
+        val visible = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        viewport.viewToPage.mapRect(visible)
+        if (!visible.intersect(pageRect)) visible.set(pageRect)
+        return floatArrayOf(visible.centerX(), visible.centerY())
     }
 
     override fun onDetachedFromWindow() {
         StylusInput.removeListener(hoverListener)
+        ImageCache.listeners -= imageLoadedListener
         removeCallbacks(holdRunnable)
         removeCallbacks(rebuildRunnable)
         resetSwipe()
@@ -467,6 +583,7 @@ class DrawingView(context: Context) : View(context) {
         renderOverview(null)
         reportSelectionRect()
         requestPdfFull()
+        updateMagnifier()
     }
 
     /** Miniatura de la página completa (para el pellizco), del tamaño de la página actual. */
@@ -588,12 +705,15 @@ class DrawingView(context: Context) : View(context) {
             }
         }
         c.clipRect(pageRect)
-        val wantUnder = layer == Layer.BASE
-        for (e in elements) {
-            if (e.underInk != wantUnder) continue
-            if (e.id in selectedIds) continue
-            if (region != null && !RectF.intersects(e.bounds, region)) continue
-            ElementRenderer.draw(c, e, inkPaint)
+        // BASE: capa 0 (destacador, imágenes). INK: capa 1 (tinta) y encima la 2 (cinta adhesiva).
+        val layers = if (layer == Layer.BASE) 0..0 else 1..3
+        for (l in layers) {
+            for (e in elements) {
+                if (ElementRenderer.layerOf(e) != l) continue
+                if (e.id in selectedIds) continue
+                if (region != null && !RectF.intersects(e.bounds, region)) continue
+                ElementRenderer.draw(c, e, inkPaint)
+            }
         }
     }
 
@@ -609,9 +729,9 @@ class DrawingView(context: Context) : View(context) {
             c.drawColor(paper.color.argb)
             PaperRenderer.drawPattern(c, paper, paperPaint, pageRect.width(), pageRect.height())
         }
-        for (pass in 0..1) {
+        for (pass in 0..2) {
             for (e in elements) {
-                if (e.underInk != (pass == 0)) continue
+                if (ElementRenderer.layerOf(e) != pass) continue
                 if (e.id in selectedIds) continue
                 if (region != null && !RectF.intersects(e.bounds, region)) continue
                 ElementRenderer.draw(c, e, inkPaint)
@@ -621,6 +741,11 @@ class DrawingView(context: Context) : View(context) {
 
     /** Agrega un elemento nuevo a las cachés sin repintar todo. */
     private fun drawIntoCaches(e: PageElement) {
+        // La tinta nueva no puede quedar encima de una cinta: esa zona se repinta en orden.
+        if (ElementRenderer.layerOf(e) < 2 && elements.any { (it is TapeElement || it is LinkElement) && RectF.intersects(it.bounds, e.bounds) }) {
+            renderRegion(e.bounds)
+            return
+        }
         val target = (if (e.underInk) baseCache else inkCache) ?: return
         Canvas(target).apply {
             concat(cacheMatrix)
@@ -635,14 +760,15 @@ class DrawingView(context: Context) : View(context) {
     // ------------------------------------------------------------------ dibujo en pantalla
 
     override fun onDraw(canvas: Canvas) {
-        InputLog.onCanvasDraw() // medición de "latencia del primer punto" (solo anota un número)
         if (swipeOffset != 0f) {
-            // Deslizando para pasar de página: la hoja entera se corre junto con el dedo.
+            // Deslizando para pasar de página: la hoja entera se corre junto con el dedo, y la
+            // página vecina (su miniatura) aparece por el otro lado.
             canvas.drawColor(deskColor)
             canvas.save()
-            canvas.translate(swipeOffset, 0f)
+            if (verticalPaging) canvas.translate(0f, swipeOffset) else canvas.translate(swipeOffset, 0f)
             drawContent(canvas)
             canvas.restore()
+            drawNeighbor(canvas)
         } else {
             drawContent(canvas)
         }
@@ -667,6 +793,17 @@ class DrawingView(context: Context) : View(context) {
         drawSelection(canvas)
         if (mode == Mode.ERASE && activeEraserMode == EraserMode.LASSO) drawLasso(canvas, lassoFill, lassoPaint)
         if (mode == Mode.SELECT_LASSO) drawLasso(canvas, selLassoFill, selLassoPaint)
+        if (mode == Mode.TAPE) liveTape?.let { t ->
+            canvas.save()
+            canvas.concat(viewport.pageToView)
+            canvas.clipRect(pageRect)
+            TapeRenderer.draw(canvas, t, inkPaint)
+            canvas.restore()
+        }
+        drawRuler(canvas)
+        drawMagnifier(canvas)
+        drawLaser(canvas)
+        drawAudioHighlight(canvas)
         if (!cursorX.isNaN()) {
             val r = eraserSizeDp * density / 2f
             canvas.drawCircle(cursorX, cursorY, r, cursorFill)
@@ -681,6 +818,7 @@ class DrawingView(context: Context) : View(context) {
         drawStaleCaches(canvas)
         drawHighlights(canvas)
         drawSelection(canvas)
+        drawRuler(canvas)
     }
 
     /** Cachés generadas con otro zoom, estiradas a la matriz actual (con la miniatura de fondo). */
@@ -738,8 +876,7 @@ class DrawingView(context: Context) : View(context) {
         canvas.concat(viewport.pageToView)
         canvas.clipRect(pageRect)
         canvas.concat(selMatrix)
-        for (e in selectedElements) if (e.underInk) ElementRenderer.draw(canvas, e, inkPaint)
-        for (e in selectedElements) if (!e.underInk) ElementRenderer.draw(canvas, e, inkPaint)
+        for (l in 0..3) for (e in selectedElements) if (ElementRenderer.layerOf(e) == l) ElementRenderer.draw(canvas, e, inkPaint)
         canvas.restore()
         if (mode == Mode.TRANSFORM) return
 
@@ -792,6 +929,10 @@ class DrawingView(context: Context) : View(context) {
     /** El bloque de texto de más arriba (el último dibujado) bajo el punto, si hay. */
     private fun textAt(px: Float, py: Float): TextElement? =
         elements.lastOrNull { it is TextElement && Geometry.textContains(it, px, py) } as? TextElement
+
+    /** La imagen de más arriba bajo el punto, si hay. */
+    private fun imageAt(px: Float, py: Float): ImageElement? =
+        elements.lastOrNull { it is ImageElement && Geometry.imageContains(it, px, py) } as? ImageElement
 
     private fun beginSelect(ev: MotionEvent, idx: Int) {
         val vx = ev.getX(idx)
@@ -857,12 +998,19 @@ class DrawingView(context: Context) : View(context) {
     private fun finishSelect() {
         when (mode) {
             Mode.SELECT_LASSO -> {
-                val tapped = if (isTap()) textAt(selStartX, selStartY) else null
+                val tap = isTap()
+                val tapped = if (tap) textAt(selStartX, selStartY) else null
+                // Tocar una imagen la selecciona (para moverla, cambiar su tamaño o girarla).
+                val tappedImage = if (tap && tapped == null) imageAt(selStartX, selStartY) else null
                 if (tapped != null) {
                     val ids = setOf(tapped.id)
                     setSelection(ids)
                     onSelectionChanged?.invoke(ids)
                     onTextTapped?.invoke(tapped.id)
+                } else if (tappedImage != null) {
+                    val ids = setOf(tappedImage.id)
+                    setSelection(ids)
+                    onSelectionChanged?.invoke(ids)
                 } else if (lassoPoints.size >= 6) {
                     val poly = lassoPoints.toFloatArray()
                     val bounds = Geometry.polygonBounds(poly)
@@ -894,7 +1042,7 @@ class DrawingView(context: Context) : View(context) {
     }
 
     /** ¿El trazo en curso se dibuja por tramos en [liveLayer]? (bolígrafo y pluma opacos) */
-    private fun liveIncremental() = mode == Mode.INK && snappedShape == null &&
+    private fun liveIncremental() = mode == Mode.INK && snappedShape == null && !magActive &&
         (activeStyle.tool == InkTool.BALLPOINT || activeStyle.tool == InkTool.FOUNTAIN) &&
         Color.alpha(activeStyle.color) == 255
 
@@ -970,7 +1118,7 @@ class DrawingView(context: Context) : View(context) {
             MotionEvent.BUTTON_SECONDARY) != 0
 
     private fun isDrawingMode() = mode == Mode.INK || mode == Mode.LINE || mode == Mode.ERASE ||
-        mode == Mode.SELECT_LASSO || isSelecting()
+        mode == Mode.SELECT_LASSO || isSelecting() || mode == Mode.TEXT_TAP || mode == Mode.TAPE || mode == Mode.LASER
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
@@ -983,7 +1131,6 @@ class DrawingView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val idx = ev.actionIndex
                 if (PalmRejection.isStylusTool(ev.getToolType(idx))) {
-                    InputLog.canvasGotStylusDown(ev.eventTime)
                     // Entrega inmediata de los eventos del lápiz (sin esperar al próximo cuadro).
                     requestUnbufferedDispatch(ev)
                     // El lápiz siempre gana: llegue como DOWN o como POINTER_DOWN, haya o no
@@ -1030,16 +1177,41 @@ class DrawingView(context: Context) : View(context) {
                         }
                     }
                 }
+                Mode.TEXT_TAP -> {
+                    val idx = ev.findPointerIndex(activePointerId)
+                    if (idx >= 0 && hypot(ev.getX(idx) - textTapX, ev.getY(idx) - textTapY) > touchSlop) textTapMoved = true
+                }
+                Mode.TAPE -> {
+                    val idx = ev.findPointerIndex(activePointerId)
+                    if (!activeIsStylus && blocked) cancelActive()
+                    else if (idx >= 0) { updateTape(ev.getX(idx), ev.getY(idx)); invalidate() }
+                }
+                Mode.LASER -> {
+                    val idx = ev.findPointerIndex(activePointerId)
+                    if (idx >= 0) {
+                        for (h in 0 until ev.historySize) addLaserPoint(ev.getHistoricalX(idx, h), ev.getHistoricalY(idx, h), false)
+                        addLaserPoint(ev.getX(idx), ev.getY(idx), false)
+                    }
+                }
+                Mode.RULER -> if (blocked) endRulerDrag() else updateRulerDrag(ev)
                 Mode.TRANSFORM -> if (blocked) endTransform() else updatePinch(ev)
-                Mode.NONE -> when {
-                    pinchCandidate -> if (blocked) pinchCandidate = false else maybeStartTransform(ev)
-                    swipeId != NO_POINTER -> if (blocked || ev.pointerCount > 1) cancelSwipe() else updateSwipe(ev)
+                Mode.NONE -> {
+                    trackFingerTap(ev, blocked)
+                    when {
+                        pinchCandidate -> if (blocked) pinchCandidate = false else maybeStartTransform(ev)
+                        swipeId != NO_POINTER -> if (blocked || ev.pointerCount > 1) cancelSwipe() else updateSwipe(ev)
+                    }
                 }
             }
 
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
                 val idx = ev.actionIndex
                 val id = ev.getPointerId(idx)
+                if (id == fingerTapId) {
+                    fingerTapId = NO_POINTER
+                    if (ev.eventTime - fingerTapTime < FINGER_TAP_MS && !blocked && !swiping) handleTap(ev.getX(idx), ev.getY(idx))
+                }
+                if (mode == Mode.RULER && (id == pinchId1 || id == pinchId2)) endRulerDrag()
                 when {
                     isDrawingMode() && id == activePointerId -> {
                         // Desde Android 13 el sistema marca con FLAG_CANCELED los toques que detecta como palma.
@@ -1052,6 +1224,8 @@ class DrawingView(context: Context) : View(context) {
                                 Mode.INK -> if (snappedShape == null) addSamples(ev, idx)
                                 Mode.LINE -> updateLine(ev.getX(idx), ev.getY(idx))
                                 Mode.ERASE -> eraseSamples(ev, idx)
+                                Mode.TAPE -> updateTape(ev.getX(idx), ev.getY(idx))
+                                Mode.LASER, Mode.TEXT_TAP -> {}
                                 else -> updateSelect(ev.getX(idx), ev.getY(idx))
                             }
                             finishActive()
@@ -1074,6 +1248,8 @@ class DrawingView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                fingerTapId = NO_POINTER
+                if (mode == Mode.RULER) endRulerDrag()
                 cancelSwipe()
                 cancelActive()
                 if (mode == Mode.TRANSFORM) endTransform()
@@ -1089,6 +1265,20 @@ class DrawingView(context: Context) : View(context) {
         val palm = StylusInput.palmRejection
         if (blocked) return // lápiz tocando, en hover o hace < 500 ms: es la palma
         val fingers = fingerIndices(ev)
+        if (fingers.size == 1 && mode == Mode.NONE && !palm.allowFingerDrawing && !isPalmSized(ev, idx)) {
+            fingerTapId = ev.getPointerId(idx)
+            fingerTapX = ev.getX(idx)
+            fingerTapY = ev.getY(idx)
+            fingerTapTime = ev.eventTime
+        } else {
+            fingerTapId = NO_POINTER
+        }
+        if (fingers.size >= 2 && mode == Mode.NONE && rulerVisible && fingersOnRuler(ev, fingers[0], fingers[1])) {
+            cancelSwipe()
+            pinchCandidate = false
+            beginRulerDrag(ev, fingers[0], fingers[1])
+            return
+        }
         if (fingers.size >= 2) {
             // Un segundo dedo convierte el gesto en pellizco: se descarta lo que hacía el primero.
             cancelSwipe()
@@ -1108,6 +1298,23 @@ class DrawingView(context: Context) : View(context) {
         }
     }
 
+    // ------------------------------------------------------------------ herramienta de texto
+
+    private var textTapX = 0f // en pantalla
+    private var textTapY = 0f
+    private var textTapMoved = false
+
+    /** Un toque (sin arrastrar) con la herramienta de texto: editar el texto tocado o crear uno. */
+    private fun finishTextTap() {
+        if (textTapMoved) return
+        toPage(textTapX, textTapY)
+        val px = mapBuf[0]
+        val py = mapBuf[1]
+        if (!pageRect.contains(px, py)) return
+        val t = textAt(px, py)
+        if (t != null) onTextTapped?.invoke(t.id) else onTextPlace?.invoke(px, py)
+    }
+
     // ------------------------------------------------------------------ pasar página deslizando
 
     /**
@@ -1116,7 +1323,7 @@ class DrawingView(context: Context) : View(context) {
      * (lo revisa onFingerDown antes) con el lápiz lejos.
      */
     private fun startSwipe(ev: MotionEvent, idx: Int) {
-        if (onSwipePage == null || awaitingPageSwap) return
+        if (onSwipePage == null || awaitingPageSwap || magnifierOn) return
         if (viewport.scale > viewport.fitScale * 1.05f) return // con zoom no se pasa de página
         if (isPalmSized(ev, idx)) return
         swipeAnimator?.cancel()
@@ -1136,12 +1343,13 @@ class DrawingView(context: Context) : View(context) {
         val idx = ev.findPointerIndex(swipeId)
         if (idx < 0) { cancelSwipe(); return }
         if (isPalmSized(ev, idx)) { cancelSwipe(); return }
-        val dx = ev.getX(idx) - swipeStartX
-        val dy = ev.getY(idx) - swipeStartY
+        // En vertical se intercambian los ejes: el "avance" es hacia arriba.
+        val dx = if (verticalPaging) ev.getY(idx) - swipeStartY else ev.getX(idx) - swipeStartX
+        val dy = if (verticalPaging) ev.getX(idx) - swipeStartX else ev.getY(idx) - swipeStartY
         if (!swiping) {
             val slop = touchSlop * 2f
             when {
-                // Movimiento vertical: no es un pase de página.
+                // Movimiento en el otro eje: no es un pase de página.
                 abs(dy) > slop && abs(dy) > abs(dx) -> { cancelSwipe(); return }
                 abs(dx) > slop && abs(dx) > 2f * abs(dy) -> swiping = true
                 else -> return
@@ -1158,18 +1366,20 @@ class DrawingView(context: Context) : View(context) {
         swipeId = NO_POINTER
         swiping = false
         if (!wasSwiping) return
-        val dx = ev.getX(idx) - swipeStartX
+        val dx = if (verticalPaging) ev.getY(idx) - swipeStartY else ev.getX(idx) - swipeStartX
         val dt = (ev.eventTime - swipeStartTime).coerceAtLeast(1L)
         val dir = if (dx < 0f) 1 else -1
         val available = if (dir > 0) hasNextPage else hasPrevPage
+        val extent = swipeExtent()
         // Pasa si se arrastró un buen trecho, o si fue un gesto rápido ("fling").
-        val far = abs(dx) > width * SWIPE_DISTANCE_FRACTION
+        val far = abs(dx) > extent * SWIPE_DISTANCE_FRACTION
         val fast = abs(dx) > SWIPE_MIN_FLING_DP * density && abs(dx) / dt > SWIPE_MIN_VELOCITY_DP_MS * density
         if (available && (far || fast)) {
             swipeDir = dir
-            animateSwipe(to = -dir * width.toFloat(), duration = 160L) {
+            animateSwipe(to = -dir * extent, duration = 170L) {
                 awaitingPageSwap = true
-                postDelayed(swipeTimeoutRunnable, 800L) // por si la página nueva no llegara
+                pageArrived = false
+                postDelayed(swipeTimeoutRunnable, 1500L) // por si la página nueva no llegara
                 onSwipePage?.invoke(dir)
             }
         } else {
@@ -1223,13 +1433,41 @@ class DrawingView(context: Context) : View(context) {
      * esta entra desde el lado contrario.
      */
     fun setPageId(id: Long?) {
-        if (id == shownPageId) return
-        shownPageId = id
-        if (!awaitingPageSwap) return
+        if (id != shownPageId) {
+            shownPageId = id
+            if (awaitingPageSwap) pageArrived = true
+        }
+        // Se espera a que la página nueva esté cargada (si no, se vería vacía un instante).
+        if (!awaitingPageSwap || !pageArrived || !inputEnabled) return
         awaitingPageSwap = false
+        pageArrived = false
         removeCallbacks(swipeTimeoutRunnable)
-        swipeOffset = swipeDir * width * 0.25f
-        animateSwipe(to = 0f, duration = 150L)
+        if ((if (swipeDir > 0) nextBmp else prevBmp) != null) {
+            // La miniatura ya está en su lugar: se cambia por la página real sin animación.
+            swipeOffset = 0f
+            invalidate()
+        } else {
+            swipeOffset = swipeDir * swipeExtent() * 0.25f
+            animateSwipe(to = 0f, duration = 150L)
+        }
+    }
+
+    private var pageArrived = false
+
+    private fun swipeExtent() = if (verticalPaging) height.toFloat() else width.toFloat()
+
+    /** Dibuja la miniatura de la página vecina junto a la hoja que se desliza. */
+    private fun drawNeighbor(canvas: Canvas) {
+        val toNext = swipeOffset < 0f
+        val bmp = (if (toNext) nextBmp else prevBmp) ?: return
+        if (bmp.isRecycled) return
+        val size = if (toNext) nextSize else prevSize
+        if (size[0] <= 0f) return
+        val r = viewport.fitRectFor(size[0], size[1])
+        val shift = swipeOffset + (if (toNext) 1 else -1) * swipeExtent()
+        if (verticalPaging) r.offset(0f, shift) else r.offset(shift, 0f)
+        canvas.drawRect(r, pagePaint)
+        canvas.drawBitmap(bmp, null, r, bitmapPaint)
     }
 
     private fun fingerIndices(ev: MotionEvent): List<Int> {
@@ -1250,9 +1488,33 @@ class DrawingView(context: Context) : View(context) {
         activePointerId = ev.getPointerId(idx)
         activeIsStylus = isStylus
         cursorX = Float.NaN
+        magActive = magnifierOn && magRect.contains(ev.getX(idx), ev.getY(idx))
+        if (magActive && (selection == ToolSelection.SELECT || selection == ToolSelection.TEXT || selection == ToolSelection.LASER) && !wantsEraser(ev, idx)) {
+            // En la franja solo se escribe, se trazan líneas/cintas o se borra.
+            magActive = false
+            activePointerId = NO_POINTER
+            return
+        }
         when {
             wantsEraser(ev, idx) -> beginErase(ev, idx)
             selection == ToolSelection.SELECT -> beginSelect(ev, idx)
+            selection == ToolSelection.TAPE -> {
+                mode = Mode.TAPE
+                toPage(ev.getX(idx), ev.getY(idx))
+                tapeStartX = mapBuf[0]
+                tapeStartY = mapBuf[1]
+                liveTape = null
+            }
+            selection == ToolSelection.LASER -> {
+                mode = Mode.LASER
+                addLaserPoint(ev.getX(idx), ev.getY(idx), true)
+            }
+            selection == ToolSelection.TEXT -> {
+                mode = Mode.TEXT_TAP
+                textTapX = ev.getX(idx)
+                textTapY = ev.getY(idx)
+                textTapMoved = false
+            }
             selection == ToolSelection.LINE -> {
                 mode = Mode.LINE
                 toPage(ev.getX(idx), ev.getY(idx))
@@ -1268,6 +1530,7 @@ class DrawingView(context: Context) : View(context) {
                 snappedShape = null
                 strokeStartTime = ev.eventTime
                 livePoints.clear()
+                rulerSnap = rulerEdgeNear(ev.getX(idx), ev.getY(idx))
                 addPoint(ev.getX(idx), ev.getY(idx), pressureOf(ev, idx, isStylus), ev.eventTime,
                     ev.getAxisValue(MotionEvent.AXIS_TILT, idx), ev.getAxisValue(MotionEvent.AXIS_ORIENTATION, idx),
                     first = true)
@@ -1277,7 +1540,6 @@ class DrawingView(context: Context) : View(context) {
                 drawLiveIncrement() // el primer punto se ve de inmediato
             }
         }
-        if (mode == Mode.INK && isStylus) InputLog.firstPointQueued(ev.eventTime)
         invalidate() // el primer punto ya está en la capa en vivo: se muestra en el próximo cuadro
     }
 
@@ -1289,8 +1551,13 @@ class DrawingView(context: Context) : View(context) {
             Mode.LINE -> finishLine()
             Mode.ERASE -> finishErase()
             Mode.SELECT_LASSO, Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> finishSelect()
+            Mode.TEXT_TAP -> finishTextTap()
+            Mode.TAPE -> finishTape()
             else -> {}
         }
+        rulerSnap = -1
+        if (wasInk && magActive && magLastStripX > magRect.left + magRect.width() * MAG_ADVANCE_ZONE) magnifierStep(1)
+        magActive = false
         mode = Mode.NONE
         activePointerId = NO_POINTER
         livePoints.clear()
@@ -1321,6 +1588,9 @@ class DrawingView(context: Context) : View(context) {
         lassoPoints.clear()
         snappedShape = null
         liveLine = null
+        liveTape = null
+        rulerSnap = -1
+        magActive = false
         clearLiveLayer()
         selTransform = Affine.IDENTITY
         if (wasInk) onInkActiveChanged?.invoke(false)
@@ -1340,12 +1610,15 @@ class DrawingView(context: Context) : View(context) {
     private fun toPage(vx: Float, vy: Float) {
         mapBuf[0] = vx
         mapBuf[1] = vy
-        viewport.viewToPage.mapPoints(mapBuf)
+        (if (magActive) magViewToPage else viewport.viewToPage).mapPoints(mapBuf)
     }
 
+    /** Píxeles por punto de página de la entrada actual (la lupa amplía más que la vista). */
+    private val inputScale: Float get() = if (magActive) magScale else viewport.scale
+
     private fun addElement(e: PageElement) {
-        drawIntoCaches(e)
         elements = elements + e
+        drawIntoCaches(e)
         onElementAdded?.invoke(e)
     }
 
@@ -1353,6 +1626,7 @@ class DrawingView(context: Context) : View(context) {
 
     private fun addSamples(ev: MotionEvent, idx: Int) {
         if (snappedShape != null) return // la figura ya se reconoció: se ignoran los movimientos
+        magLastStripX = ev.getX(idx)
         for (h in 0 until ev.historySize) {
             addPoint(
                 ev.getHistoricalX(idx, h), ev.getHistoricalY(idx, h),
@@ -1375,6 +1649,7 @@ class DrawingView(context: Context) : View(context) {
         first: Boolean = false,
     ) {
         toPage(vx, vy)
+        if (rulerSnap >= 0) projectOnRuler(rulerSnap)
         rawLastX = mapBuf[0]
         rawLastY = mapBuf[1]
         rawLastPressure = pressure
@@ -1427,7 +1702,7 @@ class DrawingView(context: Context) : View(context) {
 
     private fun restartHoldTimer() {
         removeCallbacks(holdRunnable)
-        if (shapesEnabled) postDelayed(holdRunnable, HOLD_MS)
+        if (shapesEnabled && rulerSnap < 0) postDelayed(holdRunnable, HOLD_MS)
     }
 
     /** El lápiz estuvo quieto: si el trazo parece una figura, se muestra la versión limpia. */
@@ -1443,6 +1718,9 @@ class DrawingView(context: Context) : View(context) {
             color = activeStyle.color,
             width = activeStyle.width,
             highlighter = highlighter,
+            fillColor = shapeFillAlpha?.takeIf { r.kind != ShapeKind.LINE && r.kind != ShapeKind.ARROW }?.let { a ->
+                ((a.coerceIn(0f, 1f) * 255).toInt() shl 24) or (activeStyle.color and 0x00FFFFFF)
+            },
         )
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         invalidate()
@@ -1503,10 +1781,13 @@ class DrawingView(context: Context) : View(context) {
 
     /** Borrador circular: elimina todo elemento que toque el círculo en su recorrido. */
     private fun eraseAlong(px: Float, py: Float) {
-        val r = eraserSizeDp * density / 2f / viewport.scale
+        val r = eraserSizeDp * density / 2f / inputScale
         var dirty: RectF? = null
         val hit = ArrayList<PageElement>()
         for (e in elements) {
+            // Las imágenes no se borran con el círculo (se perderían al borrar la tinta escrita
+            // encima): se eliminan con el borrador de lazo o seleccionándolas.
+            if (e is ImageElement || e is LinkElement) continue
             if (Geometry.elementHitBySweptCircle(e, eraseLastX, eraseLastY, px, py, r)) {
                 hit += e
                 if (dirty == null) dirty = RectF(e.bounds) else dirty.union(e.bounds)
@@ -1541,6 +1822,377 @@ class DrawingView(context: Context) : View(context) {
             erasedInGesture.clear()
             onElementsErased?.invoke(erased)
         }
+    }
+
+    // ------------------------------------------------------------------ lupa: estado y dibujo
+
+    private var magBoxX = MAG_MARGIN // recuadro en la página (pt)
+    private var magBoxY = MAG_MARGIN
+    private var magBoxW = MAG_DEFAULT_W
+    private val magBoxH: Float get() = if (magScale > 0f) magRect.height() / magScale else magBoxW / 3f
+    private val magRect = RectF()
+    private var magScale = 1f
+    private val magPageToView = Matrix()
+    private val magViewToPage = Matrix()
+    /** El gesto en curso empezó dentro de la franja ampliada. */
+    private var magActive = false
+    private var magLastStripX = 0f
+    private val magBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+        color = 0xFF1E88E5.toInt()
+    }
+    private val magBoxFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x141E88E5 }
+    private val magAdvance = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x121E88E5 }
+    private val magShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        setShadowLayer(10f * density, 0f, 3f * density, 0x55000000)
+    }
+
+    private fun updateMagnifier() {
+        if (!magnifierOn || width == 0) {
+            if (!magRect.isEmpty) { magRect.setEmpty(); onMagnifierRect?.invoke(null) }
+            return
+        }
+        val margin = 12f * density
+        val stripH = (height * 0.3f).coerceIn(150f * density, 320f * density)
+        magRect.set(margin, height - stripH - margin, width - margin, height - margin)
+        magScale = magRect.width() / magBoxW
+        magPageToView.setScale(magScale, magScale)
+        magPageToView.postTranslate(magRect.left - magBoxX * magScale, magRect.top - magBoxY * magScale)
+        magPageToView.invert(magViewToPage)
+        onMagnifierRect?.invoke(RectF(magRect))
+    }
+
+    private fun drawMagnifier(canvas: Canvas) {
+        if (!magnifierOn || magRect.isEmpty) return
+        // El recuadro sobre la página.
+        tmpRectF.set(magBoxX, magBoxY, magBoxX + magBoxW, magBoxY + magBoxH)
+        viewport.pageToView.mapRect(tmpRectF)
+        canvas.drawRect(tmpRectF, magBoxFill)
+        canvas.drawRect(tmpRectF, magBorder)
+        // La franja ampliada: hoja + elementos del recuadro, dibujados en grande (vectores).
+        val r = 10f * density
+        canvas.drawRoundRect(magRect, r, r, magShadow)
+        canvas.save()
+        canvas.clipRect(magRect)
+        canvas.drawColor(if (pdfRef != null) Color.WHITE else paper.color.argb)
+        canvas.concat(magPageToView)
+        val box = RectF(magBoxX, magBoxY, magBoxX + magBoxW, magBoxY + magBoxH)
+        canvas.clipRect(pageRect)
+        if (pdfRef != null) drawPdf(canvas, detail = false)
+        else PaperRenderer.drawPattern(canvas, paper, paperPaint, pageRect.width(), pageRect.height())
+        for (l in 0..2) for (e in elements) {
+            if (ElementRenderer.layerOf(e) == l && RectF.intersects(e.bounds, box)) ElementRenderer.draw(canvas, e, inkPaint)
+        }
+        if (mode == Mode.INK && magActive) {
+            snappedShape?.let { ElementRenderer.draw(canvas, it, inkPaint) }
+                ?: StrokeRenderer.drawPoints(canvas, livePoints, activeStyle, inkPaint)
+        }
+        if (mode == Mode.LINE && magActive) liveLine?.let { ElementRenderer.draw(canvas, it, inkPaint) }
+        if (mode == Mode.TAPE && magActive) liveTape?.let { TapeRenderer.draw(canvas, it, inkPaint) }
+        canvas.restore()
+        // Zona de avance: al escribir aquí, el recuadro avanza solo.
+        canvas.drawRect(magRect.left + magRect.width() * MAG_ADVANCE_ZONE, magRect.top, magRect.right, magRect.bottom, magAdvance)
+        canvas.drawRoundRect(magRect, r, r, magBorder)
+    }
+
+    // ------------------------------------------------------------------ cinta adhesiva (Fase 14)
+
+    private var liveTape: TapeElement? = null
+    private var tapeStartX = 0f // en página
+    private var tapeStartY = 0f
+
+    private fun updateTape(vx: Float, vy: Float) {
+        toPage(vx, vy)
+        val g = ShapeRecognizer.snapLine(tapeStartX, tapeStartY, mapBuf[0], mapBuf[1])
+        liveTape = TapeElement(g[0], g[1], g[2], g[3], tapeWidth, tapeColor)
+    }
+
+    private fun finishTape() {
+        val t = liveTape
+        liveTape = null
+        if (t == null || t.length * viewport.scale < touchSlop) {
+            // Un toque con la herramienta de cinta: destapa/tapa la cinta tocada.
+            tapeAt(tapeStartX, tapeStartY)?.let { toggleTape(it) }
+            return
+        }
+        addElement(t)
+    }
+
+    private fun tapeAt(px: Float, py: Float): TapeElement? =
+        elements.lastOrNull { it is TapeElement && Geometry.tapeContains(it, px, py) } as? TapeElement
+
+    private fun toggleTape(t: TapeElement) {
+        val changed = t.copy(hidden = !t.hidden)
+        elements = elements.map { if (it.id == t.id) changed else it }
+        renderRegion(t.bounds)
+        invalidate()
+        onElementChanged?.invoke(changed)
+    }
+
+    // ------------------------------------------------------------------ toque de un dedo
+
+    private var fingerTapId = NO_POINTER
+    private var fingerTapX = 0f
+    private var fingerTapY = 0f
+    private var fingerTapTime = 0L
+
+    private fun trackFingerTap(ev: MotionEvent, blocked: Boolean) {
+        if (fingerTapId == NO_POINTER) return
+        val idx = ev.findPointerIndex(fingerTapId)
+        if (blocked || idx < 0 || ev.pointerCount > 1 ||
+            hypot(ev.getX(idx) - fingerTapX, ev.getY(idx) - fingerTapY) > touchSlop
+        ) fingerTapId = NO_POINTER
+    }
+
+    /** Toque corto de un dedo: destapa/tapa una cinta; si no hay cinta, avisa (enlaces, audio). */
+    private fun handleTap(vx: Float, vy: Float) {
+        toPage(vx, vy)
+        val px = mapBuf[0]
+        val py = mapBuf[1]
+        if (!pageRect.contains(px, py)) return
+        val tape = tapeAt(px, py)
+        val link = if (tape == null) elements.lastOrNull { it is LinkElement && it.bounds.contains(px, py) } as? LinkElement else null
+        when {
+            tape != null -> toggleTape(tape)
+            link != null -> onLinkTapped?.invoke(link)
+            onPageTap?.invoke(px, py) == true -> {}
+            magnifierOn && !magRect.contains(vx, vy) -> {
+                // Con la lupa, tocar la página lleva el recuadro a ese lugar.
+                magBoxX = px - magBoxW * 0.1f
+                magBoxY = py - magBoxH * 0.5f
+                clampMagBox()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ puntero láser (Fase 14)
+
+    /** Puntos del láser en pantalla con su hora; se desvanecen solos y no se guardan. */
+    private class LaserPoint(val x: Float, val y: Float, val time: Long, val startsTrail: Boolean)
+    private val laserPoints = ArrayList<LaserPoint>(256)
+    private val laserGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 10f * density
+    }
+    private val laserCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 3f * density
+    }
+
+    private fun addLaserPoint(vx: Float, vy: Float, start: Boolean) {
+        laserPoints += LaserPoint(vx, vy, android.os.SystemClock.uptimeMillis(), start)
+        invalidate()
+    }
+
+    // ------------------------------------------------------------------ audio sincronizado (Fase 19)
+
+    /**
+     * Mientras se reproduce una grabación: devuelve la hora (ms desde 1970) del momento que suena.
+     * Los trazos hechos en el último segundo y medio de ese momento se resaltan.
+     */
+    var audioClock: (() -> Long?)? = null
+        set(value) { field = value; invalidate() }
+
+    private val audioPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66FFC107 }
+    private val audioRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f
+        color = 0xCCFF8F00.toInt()
+    }
+
+    private fun drawAudioHighlight(canvas: Canvas) {
+        val now = audioClock?.invoke() ?: return
+        canvas.save()
+        canvas.concat(viewport.pageToView)
+        for (e in elements) {
+            if (e !is Stroke) continue
+            val t = e.id / 1000L // el id es la hora de creación en microsegundos
+            if (t > now || now - t > AUDIO_WINDOW_MS) continue
+            tmpRectF.set(e.bounds)
+            tmpRectF.inset(-4f, -4f)
+            canvas.drawRoundRect(tmpRectF, 4f, 4f, audioPaint)
+            canvas.drawRoundRect(tmpRectF, 4f, 4f, audioRing)
+        }
+        canvas.restore()
+        postInvalidateOnAnimation()
+    }
+
+    private fun drawLaser(canvas: Canvas) {
+        if (laserPoints.isEmpty()) return
+        val now = android.os.SystemClock.uptimeMillis()
+        // Mientras el lápiz sigue apuntando, el trazo actual no se borra.
+        val holding = mode == Mode.LASER
+        laserPoints.removeAll { !holding && now - it.time > LASER_FADE_MS }
+        for (i in 1 until laserPoints.size) {
+            val a = laserPoints[i - 1]
+            val b = laserPoints[i]
+            if (b.startsTrail) continue
+            val age = if (holding) 0L else now - b.time
+            val k = (1f - age.toFloat() / LASER_FADE_MS).coerceIn(0f, 1f)
+            laserGlow.color = Color.argb((90 * k).toInt(), 255, 40, 40)
+            laserCore.color = Color.argb((255 * k).toInt(), 255, 235, 235)
+            canvas.drawLine(a.x, a.y, b.x, b.y, laserGlow)
+            canvas.drawLine(a.x, a.y, b.x, b.y, laserCore)
+        }
+        if (laserPoints.size == 1) {
+            val p = laserPoints[0]
+            canvas.drawPoint(p.x, p.y, laserGlow.apply { color = 0x5AFF2828 })
+        }
+        if (laserPoints.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
+    // ------------------------------------------------------------------ regla (Fase 14)
+
+    private var rulerCx = 0f // centro, en página
+    private var rulerCy = 0f
+    private var rulerAngle = 0f // grados
+    /** Borde de la regla al que se ajusta el trazo en curso (0 = superior, 1 = inferior, -1 = ninguno). */
+    private var rulerSnap = -1
+    private var rulerPrevCx = 0f // en pantalla
+    private var rulerPrevCy = 0f
+    private var rulerPrevAngle = 0f
+    private val rulerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xD9F7F4EC.toInt() }
+    private val rulerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0xFF8D8170.toInt()
+    }
+    private val rulerTick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF5B5246.toInt() }
+    private val rulerText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF3E372E.toInt()
+        textAlign = Paint.Align.CENTER
+    }
+    private val rulerAngleText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF2F5D8A.toInt()
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
+
+    private val rulerLength get() = maxOf(pageRect.width(), pageRect.height()) * 0.8f
+
+    /** Ángulo mostrado, entre 0° y 180°. */
+    private fun rulerDegrees(): Int {
+        var d = (-rulerAngle) % 180f
+        if (d < 0f) d += 180f
+        return d.roundToInt() % 180
+    }
+
+    private fun drawRuler(canvas: Canvas) {
+        if (!rulerVisible) return
+        val len = rulerLength
+        val half = len / 2f
+        val t = RULER_THICKNESS / 2f
+        canvas.save()
+        canvas.concat(viewport.pageToView)
+        canvas.translate(rulerCx, rulerCy)
+        canvas.rotate(rulerAngle)
+        canvas.drawRoundRect(-half, -t, half, t, 3f, 3f, rulerFill)
+        rulerBorder.strokeWidth = 1f / viewport.scale * density
+        canvas.drawRoundRect(-half, -t, half, t, 3f, 3f, rulerBorder)
+        // Marcas cada milímetro en el borde superior; números cada centímetro.
+        rulerTick.strokeWidth = 0.6f
+        rulerText.textSize = 7f
+        val mm = 72f / 25.4f
+        var i = 0
+        var x = -half + 6f
+        while (x <= half - 6f) {
+            val h = when { i % 10 == 0 -> 9f; i % 5 == 0 -> 6f; else -> 3.5f }
+            canvas.drawLine(x, -t, x, -t + h, rulerTick)
+            if (i % 10 == 0 && i > 0) canvas.drawText("${i / 10}", x, -t + 17f, rulerText)
+            i++
+            x += mm
+        }
+        rulerAngleText.textSize = 11f
+        canvas.drawText("${rulerDegrees()}°", 0f, t - 7f, rulerAngleText)
+        canvas.restore()
+    }
+
+    /** ¿Algún dedo cae sobre la regla (con un margen para tomarla fácil)? */
+    private fun fingersOnRuler(ev: MotionEvent, a: Int, b: Int): Boolean =
+        pointOnRuler(ev.getX(a), ev.getY(a), RULER_GRAB_DP) || pointOnRuler(ev.getX(b), ev.getY(b), RULER_GRAB_DP)
+
+    private fun pointOnRuler(vx: Float, vy: Float, marginDp: Float): Boolean {
+        toPage(vx, vy)
+        val dx = mapBuf[0] - rulerCx
+        val dy = mapBuf[1] - rulerCy
+        val r = Math.toRadians(rulerAngle.toDouble())
+        val lx = (dx * kotlin.math.cos(r) + dy * kotlin.math.sin(r)).toFloat()
+        val ly = (-dx * kotlin.math.sin(r) + dy * kotlin.math.cos(r)).toFloat()
+        val m = marginDp * density / viewport.scale
+        return abs(lx) <= rulerLength / 2f + m && abs(ly) <= RULER_THICKNESS / 2f + m
+    }
+
+    private fun beginRulerDrag(ev: MotionEvent, a: Int, b: Int) {
+        mode = Mode.RULER
+        pinchId1 = ev.getPointerId(a)
+        pinchId2 = ev.getPointerId(b)
+        rulerPrevCx = (ev.getX(a) + ev.getX(b)) / 2f
+        rulerPrevCy = (ev.getY(a) + ev.getY(b)) / 2f
+        rulerPrevAngle = Math.toDegrees(atan2((ev.getY(b) - ev.getY(a)).toDouble(), (ev.getX(b) - ev.getX(a)).toDouble())).toFloat()
+    }
+
+    private fun updateRulerDrag(ev: MotionEvent) {
+        val a = ev.findPointerIndex(pinchId1)
+        val b = ev.findPointerIndex(pinchId2)
+        if (a < 0 || b < 0) { endRulerDrag(); return }
+        val cx = (ev.getX(a) + ev.getX(b)) / 2f
+        val cy = (ev.getY(a) + ev.getY(b)) / 2f
+        val ang = Math.toDegrees(atan2((ev.getY(b) - ev.getY(a)).toDouble(), (ev.getX(b) - ev.getX(a)).toDouble())).toFloat()
+        var dAng = ang - rulerPrevAngle
+        if (dAng > 180f) dAng -= 360f
+        if (dAng < -180f) dAng += 360f
+        val s = viewport.scale
+        rulerCx += (cx - rulerPrevCx) / s
+        rulerCy += (cy - rulerPrevCy) / s
+        rulerAngle += dAng
+        rulerPrevCx = cx; rulerPrevCy = cy; rulerPrevAngle = ang
+        invalidate()
+    }
+
+    private fun endRulerDrag() {
+        // Se "imanta" a múltiplos de 15° si quedó muy cerca.
+        val nearest = (rulerAngle / 15f).roundToInt() * 15f
+        if (abs(rulerAngle - nearest) < 1.5f) rulerAngle = nearest
+        mode = Mode.NONE
+        pinchId1 = NO_POINTER
+        pinchId2 = NO_POINTER
+        invalidate()
+    }
+
+    /** Si el punto (pantalla) está cerca de un borde largo de la regla, cuál (0 o 1); si no, -1. */
+    private fun rulerEdgeNear(vx: Float, vy: Float): Int {
+        if (!rulerVisible) return -1
+        toPage(vx, vy)
+        val dx = mapBuf[0] - rulerCx
+        val dy = mapBuf[1] - rulerCy
+        val r = Math.toRadians(rulerAngle.toDouble())
+        val lx = (dx * kotlin.math.cos(r) + dy * kotlin.math.sin(r)).toFloat()
+        val ly = (-dx * kotlin.math.sin(r) + dy * kotlin.math.cos(r)).toFloat()
+        if (abs(lx) > rulerLength / 2f) return -1
+        val reach = RULER_SNAP_DP * density / viewport.scale
+        val t = RULER_THICKNESS / 2f
+        return when {
+            abs(ly + t) < reach -> 0
+            abs(ly - t) < reach -> 1
+            else -> -1
+        }
+    }
+
+    /** Proyecta [mapBuf] (punto de página) sobre el borde [edge] de la regla. */
+    private fun projectOnRuler(edge: Int) {
+        val r = Math.toRadians(rulerAngle.toDouble())
+        val ux = kotlin.math.cos(r).toFloat()
+        val uy = kotlin.math.sin(r).toFloat()
+        val off = if (edge == 0) -RULER_THICKNESS / 2f else RULER_THICKNESS / 2f
+        // Un punto del borde: centro + off · normal (la normal de (ux, uy) es (-uy, ux)).
+        val ax = rulerCx - uy * off
+        val ay = rulerCy + ux * off
+        val d = (mapBuf[0] - ax) * ux + (mapBuf[1] - ay) * uy
+        mapBuf[0] = ax + d * ux
+        mapBuf[1] = ay + d * uy
     }
 
     // ------------------------------------------------------------------ zoom y desplazamiento
@@ -1631,5 +2283,22 @@ class DrawingView(context: Context) : View(context) {
         const val ROTATE_SNAP_DEG = 4f
         /** Tamaño mínimo (pt) al achicar una selección. */
         const val MIN_SELECTION_PT = 6f
+        /** Audio: se resaltan los trazos hechos en esta ventana antes del momento que suena (ms). */
+        const val AUDIO_WINDOW_MS = 1500L
+        /** Lupa: ancho del recuadro (pt), margen, zona de avance (fracción) y salto de línea (fracción del alto). */
+        const val MAG_DEFAULT_W = 170f
+        const val MAG_MIN_W = 70f
+        const val MAG_MAX_W = 360f
+        const val MAG_MARGIN = 36f
+        const val MAG_ADVANCE_ZONE = 0.8f
+        const val MAG_LINE_STEP = 0.8f
+        /** Toque de un dedo: más corto que esto (ms). */
+        const val FINGER_TAP_MS = 350L
+        /** El láser se desvanece en este tiempo (ms). */
+        const val LASER_FADE_MS = 1500L
+        /** Regla: grosor (pt), margen para tomarla con los dedos (dp) y distancia de ajuste del trazo (dp). */
+        const val RULER_THICKNESS = 54f
+        const val RULER_GRAB_DP = 16f
+        const val RULER_SNAP_DP = 14f
     }
 }

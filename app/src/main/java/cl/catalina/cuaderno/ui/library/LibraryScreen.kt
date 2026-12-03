@@ -66,8 +66,9 @@ import cl.catalina.cuaderno.data.db.NotebookEntity
 /** Diálogos posibles de la biblioteca (solo uno abierto a la vez). */
 private sealed interface LibraryDialog {
     data object NewCategory : LibraryDialog
+    data class NewSubfolder(val parent: CategoryEntity) : LibraryDialog
     data class RenameCategory(val category: CategoryEntity) : LibraryDialog
-    data class DeleteCategory(val category: CategoryEntity, val count: Int) : LibraryDialog
+    data class DeleteCategory(val category: CategoryEntity, val count: Int, val children: Int = 0) : LibraryDialog
     data class NewNotebook(val categoryId: Long?) : LibraryDialog
     data class RenameNotebook(val notebook: NotebookEntity) : LibraryDialog
     data class ChangeCover(val notebook: NotebookEntity) : LibraryDialog
@@ -87,6 +88,12 @@ fun LibraryScreen(
     val state by vm.state.collectAsState()
     val content by vm.content.collectAsState()
     val pdfImport by vm.pdfImport.collectAsState()
+    val backup by vm.backup.collectAsState()
+    var confirmRestore by remember { mutableStateOf(false) }
+    var topMenu by remember { mutableStateOf(false) }
+    val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.prepareRestore(uri)
+    }
     // Selector de documentos del sistema: no necesita permisos de almacenamiento.
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importPdf(uri, onOpenNotebook)
@@ -101,7 +108,14 @@ fun LibraryScreen(
                 actions = {
                     TextButton(onClick = { pdfPicker.launch(arrayOf("application/pdf")) }) { Text("Importar PDF") }
                     TextButton(onClick = { dialog = LibraryDialog.NewCategory }) { Text("Nueva categoría") }
-                    IconButton(onClick = onOpenDiagnostics) { Icon(Icons.Filled.Info, "Diagnóstico del lápiz") }
+                    Box {
+                        IconButton(onClick = { topMenu = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
+                        DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
+                            DropdownMenuItem(text = { Text("Crear copia de seguridad") }, onClick = { topMenu = false; vm.createBackup() })
+                            DropdownMenuItem(text = { Text("Restaurar copia de seguridad…") }, onClick = { topMenu = false; confirmRestore = true })
+                            DropdownMenuItem(text = { Text("Diagnóstico del lápiz") }, onClick = { topMenu = false; onOpenDiagnostics() })
+                        }
+                    }
                 },
             )
         },
@@ -146,19 +160,21 @@ fun LibraryScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 if (searching) contentResults(content, state.query, onOpenSearchResult, vm::downloadModel)
-                for ((gi, group) in state.groups.withIndex()) {
+                for (group in state.groups) {
+                    if (!group.visible) continue
                     val c = group.category
                     item(key = "cat-${c?.id ?: "none"}", span = { GridItemSpan(maxLineSpan) }) {
                         CategoryHeader(
                             group = group,
                             expanded = searching || c == null || !c.collapsed,
-                            canMoveUp = c != null && gi > 0,
-                            canMoveDown = c != null && gi < state.categories.size - 1,
+                            canMoveUp = group.canMoveUp,
+                            canMoveDown = group.canMoveDown,
+                            onNewSubfolder = { c?.let { dialog = LibraryDialog.NewSubfolder(it) } },
                             onToggle = { if (c != null && !searching) vm.toggleCollapsed(c) },
                             onNewNotebook = { dialog = LibraryDialog.NewNotebook(c?.id) },
                             onRename = { c?.let { dialog = LibraryDialog.RenameCategory(it) } },
                             onMove = { delta -> c?.let { vm.moveCategory(it.id, delta) } },
-                            onDelete = { c?.let { dialog = LibraryDialog.DeleteCategory(it, group.notebooks.size) } },
+                            onDelete = { c?.let { dialog = LibraryDialog.DeleteCategory(it, group.notebooks.size, group.childCount) } },
                         )
                     }
                     val expanded = searching || c == null || !c.collapsed
@@ -190,6 +206,40 @@ fun LibraryScreen(
         }
     }
 
+    if (confirmRestore) {
+        ConfirmDialog(
+            title = "¿Restaurar una copia de seguridad?",
+            message = "Se REEMPLAZARÁ todo lo que hay ahora en la app (cuadernos, páginas, imágenes y PDFs) " +
+                "por el contenido de la copia. Si quieres conservar lo actual, crea antes una copia de seguridad.",
+            confirmLabel = "Elegir archivo",
+            onConfirm = { confirmRestore = false; restorePicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+            onDismiss = { confirmRestore = false },
+        )
+    }
+    backup.running?.let { label ->
+        AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            title = { Text(label) },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+        )
+    }
+    if (backup.result != null || backup.error != null) {
+        AlertDialog(
+            onDismissRequest = vm::dismissBackup,
+            confirmButton = { TextButton(onClick = vm::dismissBackup) { Text("Aceptar") } },
+            title = { Text(if (backup.error != null) "Algo salió mal" else "Listo") },
+            text = { Text(backup.error ?: backup.result.orEmpty()) },
+        )
+    }
+    if (backup.restoreReady) {
+        AlertDialog(
+            onDismissRequest = {},
+            confirmButton = { TextButton(onClick = vm::restartToRestore) { Text("Reiniciar ahora") } },
+            title = { Text("Copia de seguridad lista") },
+            text = { Text("La app se reiniciará para terminar de restaurar.") },
+        )
+    }
     if (pdfImport.importing) {
         AlertDialog(
             onDismissRequest = {},
@@ -208,11 +258,20 @@ fun LibraryScreen(
     }
 
     val dismiss = { dialog = null }
+    // Para los selectores: carpetas en orden de árbol y con la ruta completa ("Semestre 7 › Cálculo").
+    val pickerCategories = remember(state.categories) {
+        val names = categoryPathNames(state.categories)
+        categoryTree(state.categories).map { (c, _) -> c.copy(name = names[c.id] ?: c.name) }
+    }
     when (val d = dialog) {
         null -> {}
         LibraryDialog.NewCategory -> TextInputDialog(
             title = "Nueva categoría", initial = "", confirmLabel = "Crear", placeholder = "Ej.: Semestre 7",
             onConfirm = { vm.createCategory(it); dismiss() }, onDismiss = dismiss,
+        )
+        is LibraryDialog.NewSubfolder -> TextInputDialog(
+            title = "Nueva subcarpeta en \"${d.parent.name}\"", initial = "", confirmLabel = "Crear", placeholder = "Ej.: Cálculo",
+            onConfirm = { vm.createCategory(it, d.parent.id); dismiss() }, onDismiss = dismiss,
         )
         is LibraryDialog.RenameCategory -> TextInputDialog(
             title = "Renombrar categoría", initial = d.category.name, confirmLabel = "Guardar",
@@ -220,13 +279,14 @@ fun LibraryScreen(
         )
         is LibraryDialog.DeleteCategory -> ConfirmDialog(
             title = "¿Eliminar \"${d.category.name}\"?",
-            message = if (d.count == 0) "La categoría está vacía."
-            else "Sus ${d.count} cuaderno(s) NO se borran: quedarán en \"Sin categoría\".",
+            message = if (d.count == 0 && d.children == 0) "La carpeta está vacía."
+            else "Sus cuadernos y subcarpetas NO se borran: pasan a " +
+                (if (d.category.parentId != null) "la carpeta de arriba." else "\"Sin categoría\" (las subcarpetas quedan como categorías)."),
             confirmLabel = "Eliminar",
             onConfirm = { vm.deleteCategory(d.category.id); dismiss() }, onDismiss = dismiss,
         )
         is LibraryDialog.NewNotebook -> NewNotebookDialog(
-            categories = state.categories,
+            categories = pickerCategories,
             initialCategoryId = d.categoryId,
             importImage = vm::importCoverImage,
             discardImages = vm::discardCoverImages,
@@ -248,7 +308,7 @@ fun LibraryScreen(
             onDismiss = dismiss,
         )
         is LibraryDialog.MoveNotebook -> MoveNotebookDialog(
-            categories = state.categories,
+            categories = pickerCategories,
             currentCategoryId = d.notebook.categoryId,
             onMove = { vm.moveNotebook(d.notebook.id, it); dismiss() },
             onDismiss = dismiss,
@@ -270,6 +330,7 @@ private fun CategoryHeader(
     canMoveDown: Boolean,
     onToggle: () -> Unit,
     onNewNotebook: () -> Unit,
+    onNewSubfolder: () -> Unit,
     onRename: () -> Unit,
     onMove: (Int) -> Unit,
     onDelete: () -> Unit,
@@ -280,7 +341,7 @@ private fun CategoryHeader(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
+            .padding(top = 8.dp, start = (group.depth * 24).dp)
             .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onToggle),
     ) {
@@ -289,7 +350,10 @@ private fun CategoryHeader(
             contentDescription = if (expanded) "Plegar" else "Desplegar",
             modifier = Modifier.padding(8.dp),
         )
-        Text(c?.name ?: "Sin categoría", style = MaterialTheme.typography.titleMedium)
+        Text(
+            c?.name ?: "Sin categoría",
+            style = if (group.depth == 0) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+        )
         Text(
             "  ${group.notebooks.size}",
             style = MaterialTheme.typography.bodyMedium,
@@ -301,6 +365,7 @@ private fun CategoryHeader(
                 IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Opciones de la categoría") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Nuevo cuaderno aquí") }, onClick = { menu = false; onNewNotebook() })
+                    if (group.depth < 4) DropdownMenuItem(text = { Text("Nueva subcarpeta") }, onClick = { menu = false; onNewSubfolder() })
                     DropdownMenuItem(text = { Text("Renombrar") }, onClick = { menu = false; onRename() })
                     DropdownMenuItem(text = { Text("Subir") }, enabled = canMoveUp, onClick = { menu = false; onMove(-1) })
                     DropdownMenuItem(text = { Text("Bajar") }, enabled = canMoveDown, onClick = { menu = false; onMove(1) })

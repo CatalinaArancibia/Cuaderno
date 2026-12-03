@@ -1,6 +1,8 @@
 package cl.catalina.cuaderno.ui.canvas
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -25,13 +27,15 @@ fun SettingsDialog(
     onSmoothingChange: (Int) -> Unit,
     onAllowFingerChange: (Boolean) -> Unit,
     onShapesChange: (Boolean) -> Unit,
+    onFillChange: (Boolean) -> Unit,
+    onFillAlphaChange: (Float) -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Ajustes") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "Suavizado del trazo: " + if (tools.smoothing == 0) "desactivado" else "${tools.smoothing}",
                     style = MaterialTheme.typography.labelLarge,
@@ -72,6 +76,24 @@ fun SettingsDialog(
                     }
                     Spacer(Modifier.width(12.dp))
                     Switch(checked = tools.shapesEnabled, onCheckedChange = onShapesChange)
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Rellenar figuras", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "Los círculos, rectángulos y triángulos perfectos se rellenan con su color. " +
+                                "También puedes ponerlo o quitarlo después con el lazo → Relleno.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = tools.shapeFill, onCheckedChange = onFillChange)
+                }
+                if (tools.shapeFill) {
+                    Text("Opacidad del relleno: ${(tools.shapeFillAlpha * 100).roundToInt()} %", style = MaterialTheme.typography.labelMedium)
+                    Slider(value = tools.shapeFillAlpha, onValueChange = onFillAlphaChange, valueRange = 0.05f..1f)
                 }
             }
         },

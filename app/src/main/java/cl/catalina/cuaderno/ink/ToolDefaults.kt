@@ -5,8 +5,11 @@ import cl.catalina.cuaderno.ink.model.InkTool
 /** Modos del borrador: círculo (borra lo que toca) o lazo (borra lo que encierra). */
 enum class EraserMode { CIRCLE, LASSO }
 
-/** Qué está elegido en la barra: tinta, línea divisoria, borrador o lazo de selección. */
-enum class ToolSelection { INK, LINE, ERASER, SELECT }
+/**
+ * Qué está elegido en la barra. TEXT = tocar la página para escribir un texto con el teclado;
+ * TAPE = cinta adhesiva para estudiar; LASER = puntero láser (no se guarda).
+ */
+enum class ToolSelection { INK, LINE, ERASER, SELECT, TEXT, TAPE, LASER }
 
 /** Valores por defecto, rangos y paletas de cada herramienta. */
 object ToolDefaults {
@@ -101,6 +104,16 @@ object ToolDefaults {
     val lineWidthRange = 0.5f..8f
     const val DEFAULT_LINE_WIDTH = 1.2f
     val linePalette: List<Int> get() = inkPalette
+
+    /** Cinta adhesiva: colores pastel opacos y alto de la tira (pt). */
+    val tapePalette = listOf(
+        0xFF8FB8DE, 0xFFF4A6A6, 0xFFF6D186, 0xFFA8D5A2, 0xFFC3AED6, 0xFFF7B788, 0xFF9AD0D3, 0xFFB0B0B0,
+    ).map { it.toInt() }
+    val tapeWidthRange = 8f..48f
+    const val DEFAULT_TAPE_WIDTH = 18f
+
+    /** Opacidad por defecto del relleno de figuras. */
+    const val DEFAULT_FILL_ALPHA = 0.3f
 
     /** Nivel máximo de suavizado en ajustes (0 = desactivado). */
     const val MAX_SMOOTHING = 10

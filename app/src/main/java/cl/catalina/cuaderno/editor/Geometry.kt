@@ -1,10 +1,13 @@
 package cl.catalina.cuaderno.editor
 
 import android.graphics.RectF
+import cl.catalina.cuaderno.ink.model.ImageElement
 import cl.catalina.cuaderno.ink.model.PageElement
 import cl.catalina.cuaderno.ink.model.ShapeElement
 import cl.catalina.cuaderno.ink.model.Stroke
 import cl.catalina.cuaderno.ink.model.TextElement
+import cl.catalina.cuaderno.ink.model.TapeElement
+import cl.catalina.cuaderno.ink.model.LinkElement
 import kotlin.math.max
 import kotlin.math.min
 
@@ -80,16 +83,19 @@ object Geometry {
         when (e) {
             is Stroke -> strokeHitBySweptCircle(e, x0, y0, x1, y1, r)
             is ShapeElement -> shapeHitBySweptCircle(e, x0, y0, x1, y1, r)
-            is TextElement -> textHitBySweptCircle(e, x0, y0, x1, y1, r)
+            is TextElement -> boxHitBySweptCircle(e.bounds, e.corners, x0, y0, x1, y1, r)
+            is ImageElement -> boxHitBySweptCircle(e.bounds, e.corners, x0, y0, x1, y1, r)
+            is TapeElement -> boxHitBySweptCircle(e.bounds, e.corners, x0, y0, x1, y1, r)
+            is LinkElement -> boxHitBySweptCircle(e.bounds, e.corners, x0, y0, x1, y1, r)
         }
 
-    /** Texto: se borra si el recorrido toca o entra en su recuadro (girado). */
-    private fun textHitBySweptCircle(t: TextElement, x0: Float, y0: Float, x1: Float, y1: Float, r: Float): Boolean {
-        val b = t.bounds
+    /** Texto o imagen: se borra si el recorrido toca o entra en su recuadro (girado). */
+    private fun boxHitBySweptCircle(
+        b: RectF, k: FloatArray, x0: Float, y0: Float, x1: Float, y1: Float, r: Float,
+    ): Boolean {
         if (max(x0, x1) + r < b.left || min(x0, x1) - r > b.right ||
             max(y0, y1) + r < b.top || min(y0, y1) - r > b.bottom
         ) return false
-        val k = t.corners
         if (pointInPolygon(x0, y0, k) || pointInPolygon(x1, y1, k)) return true
         val r2 = r * r
         for (i in 0 until 4) {
@@ -101,6 +107,12 @@ object Geometry {
 
     /** ¿El punto (en página) toca el bloque de texto? */
     fun textContains(t: TextElement, x: Float, y: Float): Boolean = pointInPolygon(x, y, t.corners)
+
+    /** ¿El punto (en página) toca la cinta? */
+    fun tapeContains(t: TapeElement, x: Float, y: Float): Boolean = pointInPolygon(x, y, t.corners)
+
+    /** ¿El punto (en página) toca la imagen? */
+    fun imageContains(i: ImageElement, x: Float, y: Float): Boolean = pointInPolygon(x, y, i.corners)
 
     private fun shapeHitBySweptCircle(s: ShapeElement, x0: Float, y0: Float, x1: Float, y1: Float, r: Float): Boolean {
         val b = s.bounds
@@ -137,18 +149,20 @@ object Geometry {
                     inside >= total * minFraction
                 }
             }
-            is TextElement -> {
-                if (!RectF.intersects(e.bounds, polyBounds)) false
-                else {
-                    // Las 4 esquinas y el centro.
-                    val k = e.corners
-                    var inside = 0
-                    for (i in 0 until 4) if (pointInPolygon(k[2 * i], k[2 * i + 1], poly)) inside++
-                    if (pointInPolygon((k[0] + k[4]) / 2f, (k[1] + k[5]) / 2f, poly)) inside++
-                    inside >= 5 * minFraction
-                }
-            }
+            is TextElement -> boxInsideLasso(e.bounds, e.corners, poly, polyBounds, minFraction)
+            is ImageElement -> boxInsideLasso(e.bounds, e.corners, poly, polyBounds, minFraction)
+            is TapeElement -> boxInsideLasso(e.bounds, e.corners, poly, polyBounds, minFraction)
+            is LinkElement -> boxInsideLasso(e.bounds, e.corners, poly, polyBounds, minFraction)
         }
+
+    /** Recuadro (texto o imagen) dentro del lazo: se miran las 4 esquinas y el centro. */
+    private fun boxInsideLasso(b: RectF, k: FloatArray, poly: FloatArray, polyBounds: RectF, minFraction: Float): Boolean {
+        if (!RectF.intersects(b, polyBounds)) return false
+        var inside = 0
+        for (i in 0 until 4) if (pointInPolygon(k[2 * i], k[2 * i + 1], poly)) inside++
+        if (pointInPolygon((k[0] + k[4]) / 2f, (k[1] + k[5]) / 2f, poly)) inside++
+        return inside >= 5 * minFraction
+    }
 
     /** ¿El punto está dentro del polígono? (polígono = [x0,y0,x1,y1,...], regla par-impar). */
     fun pointInPolygon(x: Float, y: Float, poly: FloatArray): Boolean {
