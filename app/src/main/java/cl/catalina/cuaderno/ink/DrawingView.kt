@@ -805,11 +805,8 @@ class DrawingView(context: Context) : View(context) {
                     // El lápiz siempre gana: llegue como DOWN o como POINTER_DOWN, haya o no
                     // dedos/palma en la pantalla, el trazo empieza en este mismo evento.
                     abortFingerGestures()
-                    if (mode == Mode.NONE) {
-                        beginPointer(ev, idx, isStylus = true)
-                    } else {
-                        InputLog.canvas(ev.eventTime) { "lápiz id=${ev.getPointerId(idx)} ignorado: ya hay otro lápiz activo" }
-                    }
+                    // Si ya hay otro lápiz activo, este se ignora.
+                    if (mode == Mode.NONE) beginPointer(ev, idx, isStylus = true)
                 } else {
                     onFingerDown(ev, idx, blocked)
                 }
@@ -864,7 +861,6 @@ class DrawingView(context: Context) : View(context) {
                         val canceled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             (ev.flags and MotionEvent.FLAG_CANCELED) != 0
                         if (canceled && mode != Mode.ERASE) {
-                            InputLog.canvas(ev.eventTime) { "trazo descartado: FLAG_CANCELED en id=$id" }
                             cancelActive()
                         } else {
                             when (mode) {
@@ -892,7 +888,6 @@ class DrawingView(context: Context) : View(context) {
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                if (isDrawingMode()) InputLog.canvas(ev.eventTime) { "ACTION_CANCEL: se descarta el gesto en curso" }
                 cancelActive()
                 if (mode == Mode.TRANSFORM) endTransform()
                 pinchCandidate = false
@@ -905,11 +900,7 @@ class DrawingView(context: Context) : View(context) {
 
     private fun onFingerDown(ev: MotionEvent, idx: Int, blocked: Boolean) {
         val palm = StylusInput.palmRejection
-        val id = ev.getPointerId(idx)
-        if (blocked) {
-            InputLog.canvas(ev.eventTime) { "dedo id=$id ignorado (lápiz tocando, en hover o hace < 500 ms)" }
-            return
-        }
+        if (blocked) return // lápiz tocando, en hover o hace < 500 ms: es la palma
         val fingers = fingerIndices(ev)
         if (fingers.size >= 2) {
             // Un segundo dedo convierte el gesto en pellizco: se descarta lo que hacía el primero.
@@ -920,13 +911,11 @@ class DrawingView(context: Context) : View(context) {
                 pinchId2 = ev.getPointerId(fingers[1])
                 pinchStartCx = centroidX(ev); pinchStartCy = centroidY(ev); pinchStartSpan = span(ev)
                 pinchPrevCx = pinchStartCx; pinchPrevCy = pinchStartCy; pinchPrevSpan = pinchStartSpan
-                InputLog.canvas(ev.eventTime) { "dos dedos: posible zoom/desplazamiento" }
             }
         } else if (mode == Mode.NONE && palm.allowFingerDrawing && ev.pointerCount == 1) {
             beginPointer(ev, idx, isStylus = false)
-        } else {
-            InputLog.canvas(ev.eventTime) { "dedo id=$id: no dibuja (solo gestos de dos dedos)" }
         }
+        // Un solo dedo sin "dibujar con el dedo" no hace nada (solo gestos de dos dedos).
     }
 
     private fun fingerIndices(ev: MotionEvent): List<Int> {
@@ -974,21 +963,8 @@ class DrawingView(context: Context) : View(context) {
                 drawLiveIncrement() // el primer punto se ve de inmediato
             }
         }
-        InputLog.canvas(ev.eventTime) {
-            "${modeLabel()} iniciado: id=${ev.getPointerId(idx)} ${InputLog.tool(ev.getToolType(idx))}" +
-                " (${MotionEvent.actionToString(ev.actionMasked).removePrefix("ACTION_")}, ${ev.pointerCount} puntero(s) en pantalla)"
-        }
         if (mode == Mode.INK && isStylus) InputLog.firstPointQueued(ev.eventTime)
         invalidate() // el primer punto ya está en la capa en vivo: se muestra en el próximo cuadro
-    }
-
-    private fun modeLabel() = when (mode) {
-        Mode.INK -> "trazo"
-        Mode.LINE -> "línea"
-        Mode.ERASE -> "borrado"
-        Mode.SELECT_LASSO -> "lazo"
-        Mode.SEL_MOVE, Mode.SEL_SCALE, Mode.SEL_ROTATE -> "edición de selección"
-        else -> mode.name
     }
 
     private fun finishActive() {

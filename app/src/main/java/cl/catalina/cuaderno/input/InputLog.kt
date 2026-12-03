@@ -8,9 +8,9 @@ import java.util.Locale
 /**
  * Registro de la secuencia de entrada y medición de latencia, para la pantalla de diagnóstico.
  *
- * 1) Registro de texto ("win" = evento crudo de la ventana, "lienzo" = decisión del lienzo).
+ * 1) Registro de texto: cada evento crudo de la ventana ("win").
  *    - Solo registra si [recording] es true: la pantalla de diagnóstico lo activa mientras está
- *      abierta (y, si se pide ahí, también en el editor). Si no, cada llamada sale en la primera línea.
+ *      abierta. Si no, cada llamada sale en la primera línea.
  *    - Se guarda en un buffer circular de [MAX] líneas, SIN estado observado por Compose:
  *      escribir no provoca recomposiciones. La pantalla lo lee con [snapshot] como máximo
  *      10 veces por segundo y solo copia si cambió [version].
@@ -29,9 +29,6 @@ object InputLog {
 
     /** true = se registran líneas de texto. Lo controla la pantalla de diagnóstico. */
     var recording = false
-
-    /** También registrar mientras se usa el editor (interruptor del diagnóstico; dura la sesión). */
-    var recordInEditor = false
 
     private val ring = arrayOfNulls<String>(MAX)
     private var head = 0 // posición donde va la próxima línea
@@ -95,18 +92,6 @@ object InputLog {
             if (delivery > 30) append("  ¡llegó ${delivery} ms tarde!")
         }
         add(line(ev.eventTime, "win", "${MotionEvent.actionToString(action).removePrefix("ACTION_")}$actor  [$pointers]$extra"))
-    }
-
-    /**
-     * Decisión del lienzo. Recibe una función para que el texto solo se arme si se está registrando.
-     */
-    inline fun canvas(eventTime: Long, message: () -> String) {
-        if (recording) canvasLine(eventTime, message())
-    }
-
-    fun canvasLine(eventTime: Long, message: String) {
-        moveKey = null
-        add(line(eventTime, "lienzo", message))
     }
 
     fun tool(t: Int) = when (t) {

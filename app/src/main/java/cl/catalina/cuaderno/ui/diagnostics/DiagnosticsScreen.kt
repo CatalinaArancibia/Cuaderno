@@ -26,7 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -68,10 +67,10 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     DisposableEffect(Unit) {
         val listener: (MotionEvent) -> Unit = state::onEvent
         StylusInput.addListener(listener)
-        InputLog.recording = true // el registro de texto solo corre con esta pantalla abierta…
+        InputLog.recording = true // el registro de texto solo corre con esta pantalla abierta
         onDispose {
             StylusInput.removeListener(listener)
-            InputLog.recording = InputLog.recordInEditor // …salvo que se pida también en el editor
+            InputLog.recording = false
         }
     }
     // El registro se lee como máximo 10 veces por segundo, y solo se copia si cambió.
@@ -287,19 +286,7 @@ private fun LatencySection(log: InputLogView, mono: androidx.compose.ui.text.Tex
 
 @Composable
 private fun InputLogSection(log: InputLogView, mono: androidx.compose.ui.text.TextStyle) {
-    Section("Secuencia de entrada (ventana y lienzo, la más reciente arriba)")
-    var inEditor by remember { mutableStateOf(InputLog.recordInEditor) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "Registrar también en el editor (para depurar; apágalo al terminar)",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f),
-        )
-        Switch(checked = inEditor, onCheckedChange = {
-            inEditor = it
-            InputLog.recordInEditor = it
-        })
-    }
+    Section("Secuencia de entrada de la ventana (la más reciente arriba)")
     TextButton(onClick = InputLog::clear) { Text("Borrar registro") }
     if (log.lines.isEmpty()) Text("Sin eventos todavía.", style = mono)
     for (line in log.lines.asReversed()) Text(line, style = mono, maxLines = 2)
