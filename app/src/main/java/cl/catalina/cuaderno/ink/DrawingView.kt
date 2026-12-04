@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.ink
 
+import android.graphics.LinearGradient
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
@@ -918,6 +919,7 @@ class DrawingView(context: Context) : View(context) {
     private val glassSnapshotPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     private fun drawFrame(canvas: Canvas) {
+        if (swipeOffset != 0f && drawPageCurl(canvas)) return
         if (swipeOffset != 0f) {
             // Deslizando para pasar de página: la hoja entera se corre junto con el dedo, y la
             // página vecina (su miniatura) aparece por el otro lado.
@@ -1510,6 +1512,7 @@ class DrawingView(context: Context) : View(context) {
         swipeStartX = ev.getX(idx)
         swipeStartY = ev.getY(idx)
         swipeStartTime = ev.eventTime
+        swipeCurY = swipeStartY
         swiping = false
     }
 
@@ -1534,6 +1537,7 @@ class DrawingView(context: Context) : View(context) {
                 else -> return
             }
         }
+        swipeCurY = ev.getY(idx)
         // Hacia donde no hay página, la hoja se mueve poco ("resiste").
         val available = if (dx < 0f) hasNextPage else hasPrevPage
         swipeOffset = if (available) dx else dx * EDGE_RESISTANCE
@@ -1555,7 +1559,7 @@ class DrawingView(context: Context) : View(context) {
         val fast = abs(dx) > SWIPE_MIN_FLING_DP * density && abs(dx) / dt > SWIPE_MIN_VELOCITY_DP_MS * density
         if (available && (far || fast)) {
             swipeDir = dir
-            animateSwipe(to = -dir * extent, duration = 170L) {
+            animateSwipe(to = -dir * extent, duration = if (canCurl(dir)) TURN_FINISH_MS else 170L) {
                 awaitingPageSwap = true
                 pageArrived = false
                 postDelayed(swipeTimeoutRunnable, 1500L) // por si la página nueva no llegara
@@ -1592,6 +1596,7 @@ class DrawingView(context: Context) : View(context) {
         swipeAnimator?.cancel()
         swipeAnimator = ValueAnimator.ofFloat(swipeOffset, to).apply {
             this.duration = duration
+            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
             addUpdateListener {
                 swipeOffset = it.animatedValue as Float
                 invalidate()
@@ -1634,6 +1639,179 @@ class DrawingView(context: Context) : View(context) {
     private var pageArrived = false
 
     private fun swipeExtent() = if (verticalPaging) height.toFloat() else width.toFloat()
+
+    // ------------------------------------------------------------------ hoja que se da vuelta
+
+    /** Altura del dedo durante el deslizamiento (inclina el doblez como al tomar una esquina). */
+    private var swipeCurY = Float.NaN
+    private val curlPath = Path()
+    private val curlHalf = Path()
+    private val curlMatrix = Matrix()
+    private val curlRect = RectF()
+    private val curlUnder = RectF()
+    private val curlValues = FloatArray(9)
+    private val flapPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val curlShadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /** El efecto de hoja solo va en horizontal, sin zoom y con la miniatura vecina ya cargada. */
+    private fun canCurl(dir: Int): Boolean {
+        if (verticalPaging || width == 0) return false
+        val bmp = (if (dir > 0) nextBmp else prevBmp) ?: return false
+        val size = if (dir > 0) nextSize else prevSize
+        return !bmp.isRecycled && size[0] > 0f
+    }
+
+    /**
+     * Pasar de página con las flechas: la hoja se da vuelta sola (como al deslizar el dedo) y
+     * luego aparece la página nueva. Devuelve false si no se puede animar (el editor cambia de
+     * página directo). Si ya hay una vuelta en curso, la pulsación se ignora.
+     */
+    fun turnPage(dir: Int): Boolean {
+        if (swipeAnimator?.isRunning == true || awaitingPageSwap) return true
+        if (mode != Mode.NONE || swipeId != NO_POINTER) return false
+        if (!(if (dir > 0) hasNextPage else hasPrevPage) || onSwipePage == null) return false
+        if (viewport.scale > viewport.fitScale * 1.05f || !canCurl(dir)) return false
+        swipeDir = dir
+        swipeStartY = height * 0.75f
+        swipeCurY = swipeStartY
+        swipeOffset = -dir * 1f // arranca desde la hoja plana
+        animateSwipe(to = -dir * swipeExtent(), duration = TURN_ARROW_MS) {
+            awaitingPageSwap = true
+            pageArrived = false
+            postDelayed(swipeTimeoutRunnable, 1500L)
+            onSwipePage?.invoke(dir)
+        }
+        return true
+    }
+
+    /**
+     * Dibuja la vuelta de hoja. Hacia adelante, la hoja actual se levanta desde el borde derecho
+     * y deja ver la siguiente; hacia atrás, la anterior vuelve desde la izquierda y tapa la actual.
+     * Geometría: la esquina C de la hoja que gira va al punto T; el doblez es la mediatriz de CT.
+     * La parte de la hoja del lado de C se refleja sobre el doblez (es el reverso de la hoja).
+     */
+    private fun drawPageCurl(canvas: Canvas): Boolean {
+        val forward = swipeOffset < 0f
+        val dir = if (forward) 1 else -1
+        if (!canCurl(dir)) return false
+        val neighbor = (if (forward) nextBmp else prevBmp)!!
+        val nSize = if (forward) nextSize else prevSize
+        // Rectángulo en pantalla de la página actual (sin zoom = encajada) y de la vecina.
+        val cur = RectF(pageRect).also { viewport.pageToView.mapRect(it) }
+        val nb = viewport.fitRectFor(nSize[0], nSize[1])
+        val turning = if (forward) cur else nb
+        val under = if (forward) nb else cur
+        curlRect.set(turning); curlUnder.set(under)
+
+        val p = (abs(swipeOffset) / swipeExtent()).coerceIn(0f, 1f)
+        val q = if (forward) p else 1f - p // cuánto se ha dado vuelta la hoja que gira
+        val w = curlRect.width()
+        val h = curlRect.height()
+        val bottom = swipeStartY >= curlRect.centerY()
+        val cx = curlRect.right
+        val cy = if (bottom) curlRect.bottom else curlRect.top
+        // La esquina sigue al dedo en altura y se levanta un poco a mitad de la vuelta.
+        val fingerDy = if (swipeCurY.isNaN()) 0f else (swipeCurY - swipeStartY) * 0.6f
+        val lift = h * 0.08f * kotlin.math.sin(Math.PI.toFloat() * q) * (if (bottom) -1f else 1f)
+        var tx = cx - 2f * w * q
+        var ty = (cy + fingerDy + lift).coerceIn(curlRect.top - h * 0.3f, curlRect.bottom + h * 0.3f)
+        // La hoja sigue unida al lomo: T no puede alejarse más que el ancho desde el lomo.
+        val sx = curlRect.left
+        val dl = hypot(tx - sx, ty - cy)
+        if (dl > w) { tx = sx + (tx - sx) * w / dl; ty = cy + (ty - cy) * w / dl }
+
+        drawDesk(canvas)
+        // 1) La hoja de abajo, completa.
+        if (forward) drawCurlBitmap(canvas, neighbor, under) else drawContent(canvas)
+
+        val len = hypot(tx - cx, ty - cy)
+        if (len < 0.5f) {
+            // Todavía plana.
+            if (forward) drawContent(canvas) else drawCurlBitmap(canvas, neighbor, turning)
+            return true
+        }
+        val dx = (tx - cx) / len
+        val dy = (ty - cy) / len
+        val mx = (tx + cx) / 2f
+        val my = (ty + cy) / 2f
+        val big = (width + height).toFloat() * 2f
+        val nx = -dy; val ny = dx
+
+        // Semiplano que queda (lado contrario a la esquina): +d.
+        curlHalf.reset()
+        curlHalf.moveTo(mx + nx * big, my + ny * big)
+        curlHalf.lineTo(mx - nx * big, my - ny * big)
+        curlHalf.lineTo(mx - nx * big + dx * big, my - ny * big + dy * big)
+        curlHalf.lineTo(mx + nx * big + dx * big, my + ny * big + dy * big)
+        curlHalf.close()
+
+        // 2) Sombra sobre la hoja de abajo, junto al doblez (del lado de la esquina).
+        val shadeLen = 36f * density + w * 0.08f * (1f - q)
+        canvas.save()
+        canvas.clipRect(curlUnder)
+        canvas.clipOutPathCompat(curlHalf)
+        curlShadePaint.shader = LinearGradient(
+            mx, my, mx - dx * shadeLen, my - dy * shadeLen,
+            intArrayOf(0x66000000, 0x22000000, 0x00000000), floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP,
+        )
+        curlShadePaint.alpha = (((1f - q) / 0.15f).coerceIn(0f, 1f) * 255).toInt()
+        canvas.drawPaint(curlShadePaint)
+        canvas.restore()
+
+        // 3) Lo que queda plano de la hoja que gira.
+        canvas.save()
+        canvas.clipRect(curlRect)
+        canvas.clipPath(curlHalf)
+        if (forward) drawContent(canvas) else drawCurlBitmap(canvas, neighbor, turning)
+        canvas.restore()
+
+        // 4) El reverso (la solapa): la parte doblada reflejada sobre el doblez.
+        curlPath.reset()
+        curlPath.addRect(curlRect, Path.Direction.CW)
+        curlPath.op(curlHalf, Path.Op.DIFFERENCE) // parte doblada (lado de la esquina)
+        val dot = mx * dx + my * dy
+        curlValues[0] = 1f - 2f * dx * dx; curlValues[1] = -2f * dx * dy; curlValues[2] = 2f * dot * dx
+        curlValues[3] = -2f * dx * dy; curlValues[4] = 1f - 2f * dy * dy; curlValues[5] = 2f * dot * dy
+        curlValues[6] = 0f; curlValues[7] = 0f; curlValues[8] = 1f
+        curlMatrix.setValues(curlValues)
+        curlPath.transform(curlMatrix)
+        // Papel del reverso: el color de la hoja un poco más apagado, con sombra hacia la hoja.
+        // Al final de la vuelta la hoja ya pasó al otro lado: el reverso se desvanece.
+        val flapAlpha = (((1f - q) / 0.15f).coerceIn(0f, 1f) * 255).toInt()
+        if (flapAlpha == 0) return true
+        flapPaint.shader = null
+        flapPaint.color = blendColor(pagePaint.color, 0xFF000000.toInt(), 0.06f)
+        flapPaint.alpha = flapAlpha
+        flapPaint.setShadowLayer(14f * density, -dx * 4f * density, 3f * density, (0x40 * flapAlpha / 255) shl 24)
+        canvas.drawPath(curlPath, flapPaint)
+        flapPaint.clearShadowLayer()
+        // Sombreado curvo del reverso: más oscuro en el doblez y un brillo suave al medio.
+        val flapLen = (len / 2f).coerceAtLeast(1f)
+        flapPaint.shader = LinearGradient(
+            mx, my, mx + dx * flapLen, my + dy * flapLen,
+            intArrayOf(0x2E000000, 0x0A000000, 0x18FFFFFF, 0x08000000),
+            floatArrayOf(0f, 0.25f, 0.6f, 1f), Shader.TileMode.CLAMP,
+        )
+        flapPaint.alpha = flapAlpha
+        canvas.drawPath(curlPath, flapPaint)
+        flapPaint.shader = null
+        return true
+    }
+
+    private fun drawCurlBitmap(canvas: Canvas, bmp: Bitmap, r: RectF) {
+        canvas.drawRect(r, pagePaint)
+        canvas.drawBitmap(bmp, null, r, bitmapPaint)
+    }
+
+    private fun Canvas.clipOutPathCompat(path: Path) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clipOutPath(path)
+        else @Suppress("DEPRECATION") clipPath(path, android.graphics.Region.Op.DIFFERENCE)
+    }
+
+    private fun blendColor(a: Int, b: Int, t: Float): Int {
+        fun ch(sh: Int) = (((a shr sh) and 0xFF) * (1 - t) + ((b shr sh) and 0xFF) * t).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+    }
 
     /** Dibuja la miniatura de la página vecina junto a la hoja que se desliza. */
     private fun drawNeighbor(canvas: Canvas) {
@@ -2453,6 +2631,9 @@ class DrawingView(context: Context) : View(context) {
         const val SWIPE_MIN_VELOCITY_DP_MS = 0.8f
         /** Cuánto se mueve la hoja (fracción del dedo) hacia donde no hay más páginas. */
         const val EDGE_RESISTANCE = 0.25f
+        /** Duración de la vuelta de hoja al soltar el dedo y al usar las flechas. */
+        const val TURN_FINISH_MS = 300L
+        const val TURN_ARROW_MS = 420L
         /** Diámetro de toque (mm) desde el que se considera palma. */
         const val PALM_MAJOR_MM = 20f
         /** Espera antes de empezar el zoom con dos dedos (por si eran la palma y llega el lápiz). */

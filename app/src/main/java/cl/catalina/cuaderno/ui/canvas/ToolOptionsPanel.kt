@@ -153,16 +153,10 @@ fun StyleOptionsPanel(
 
             extra()
 
-            if (palette != null) {
-                Text("Colores", style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
-                Spacer(Modifier.height(Spacing.xs))
-                for (row in palette.chunked(6)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(ShelfDims.swatch + Spacing.s - ShelfDims.swatchCell)) {
-                        for (col in row) FavoriteDot(Color(col), (col and 0xFFFFFF) == (style.color and 0xFFFFFF), "Color", { onColorChange(col) }, {})
-                    }
-                }
-                Spacer(Modifier.height(Spacing.s))
-            }
+            // Colores: la paleta de la herramienta (línea y cinta), los pasteles y el arcoíris.
+            Text("Colores", style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
+            ColorChoices(palette.orEmpty(), style.color, onColorChange)
+            Spacer(Modifier.height(Spacing.s))
 
             // Favoritos: separador fino arriba, fila de círculos y el botón +.
             Box(Modifier.fillMaxWidth().height(Sizes.border).background(c.divider))

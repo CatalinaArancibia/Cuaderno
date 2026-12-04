@@ -391,8 +391,7 @@ fun LibraryScreen(
         is LibraryDialog.NewNotebook -> NewNotebookDialog(
             categories = pickerCategories,
             initialCategoryId = d.categoryId,
-            importImage = vm::importCoverImage,
-            discardImages = vm::discardCoverImages,
+            coverImages = vm.coverImages,
             onCreate = { name, cat, cover, paper ->
                 dismiss()
                 vm.createNotebook(name, cat, cover, paper, onOpenNotebook)
@@ -409,8 +408,7 @@ fun LibraryScreen(
         )
         is LibraryDialog.ChangeCover -> CoverDialog(
             initial = d.notebook.cover(),
-            importImage = vm::importCoverImage,
-            discardImages = vm::discardCoverImages,
+            coverImages = vm.coverImages,
             onSave = { vm.setCover(d.notebook.id, it); dismiss() },
             onDismiss = dismiss,
         )
@@ -526,7 +524,6 @@ private fun CategoryHeader(
             Spacer(Modifier.width(Spacing.s))
             CountBadge(group.notebooks.size)
         }
-        Spacer(Modifier.weight(1f))
         if (cat != null) {
             Box {
                 Box(

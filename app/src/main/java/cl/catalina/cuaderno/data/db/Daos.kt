@@ -91,6 +91,10 @@ interface LibraryDao {
     /** Cuántos cuadernos usan este PDF (al duplicar un cuaderno, la copia comparte el archivo). */
     @Query("SELECT COUNT(*) FROM notebooks WHERE sourcePdf = :name")
     suspend fun notebooksUsingPdf(name: String): Int
+
+    /** Cuántos cuadernos usan esta imagen de portada (la galería no borra las que están en uso). */
+    @Query("SELECT COUNT(*) FROM notebooks WHERE coverImage = :name")
+    suspend fun notebooksUsingCover(name: String): Int
 }
 
 @Dao

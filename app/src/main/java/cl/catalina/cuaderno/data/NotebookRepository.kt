@@ -212,7 +212,6 @@ class NotebookRepository(
 
     suspend fun setCover(id: Long, cover: Cover) {
         val nb = lib.notebook(id) ?: return
-        if (nb.coverImage != null && nb.coverImage != cover.imageFile) files.deleteCover(nb.coverImage)
         lib.updateNotebook(
             nb.copy(
                 coverKind = if (cover.isImage) "IMAGE" else "COLOR",
@@ -221,6 +220,24 @@ class NotebookRepository(
                 coverImage = cover.imageFile,
             ),
         )
+        if (nb.coverImage != cover.imageFile) releaseCover(nb.coverImage)
+    }
+
+    /**
+     * Se deja de usar una portada: las imágenes propias quedan en la galería ("Mis imágenes");
+     * solo se borran las automáticas de PDF que ya no usa ningún cuaderno.
+     */
+    private suspend fun releaseCover(name: String?) {
+        if (name != null && files.isAutoCover(name) && lib.notebooksUsingCover(name) == 0) files.deleteCover(name)
+    }
+
+    suspend fun savedCovers(): List<String> = withContext(Dispatchers.IO) { files.savedCovers() }
+
+    /** Quita una imagen de la galería. Devuelve false (y no la borra) si algún cuaderno la usa. */
+    suspend fun forgetCover(name: String): Boolean {
+        if (lib.notebooksUsingCover(name) > 0) return false
+        files.deleteCover(name)
+        return true
     }
 
     suspend fun moveNotebook(id: Long, categoryId: Long?) {
@@ -233,7 +250,7 @@ class NotebookRepository(
     suspend fun duplicateNotebook(id: Long): Long? {
         flush()
         val nb = lib.notebook(id) ?: return null
-        val coverCopy = nb.coverImage?.let { files.copyCover(it) }
+        val coverCopy = nb.coverImage // la copia comparte la imagen (las portadas ya no se borran al cambiarlas)
         return db.withTransaction {
             val now = System.currentTimeMillis()
             val newId = lib.insertNotebook(
@@ -266,7 +283,7 @@ class NotebookRepository(
         flush()
         val nb = lib.notebook(id) ?: return
         lib.deleteNotebook(id) // páginas y elementos se borran en cascada
-        files.deleteCover(nb.coverImage)
+        releaseCover(nb.coverImage)
         // El PDF se borra solo si ninguna copia del cuaderno lo sigue usando.
         nb.sourcePdf?.let { if (lib.notebooksUsingPdf(it) == 0) files.deletePdf(it) }
     }

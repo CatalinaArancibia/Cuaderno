@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import androidx.compose.foundation.layout.widthIn
 import android.graphics.RectF
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -103,12 +104,8 @@ fun SelectionMenu(
                     }
                 }
                 if (showColors) {
-                    Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                        for (row in (ToolDefaults.linePalette + favorites).distinct().chunked(8)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                                for (c in row) ColorSwatch(color = c, selected = false, onClick = { onColor(c) }, size = 30.dp)
-                            }
-                        }
+                    Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).widthIn(max = 360.dp)) {
+                        ColorChoices(ToolDefaults.linePalette + favorites, null, onColor)
                         Spacer(Modifier.height(4.dp))
                     }
                 }

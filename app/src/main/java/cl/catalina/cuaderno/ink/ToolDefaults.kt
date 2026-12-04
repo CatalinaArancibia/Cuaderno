@@ -112,6 +112,21 @@ object ToolDefaults {
     val tapeWidthRange = 8f..48f
     const val DEFAULT_TAPE_WIDTH = 18f
 
+    /**
+     * Pasteles (primarios y secundarios en tono suave): rosado, rojo, naranja, amarillo, verde,
+     * celeste, azul y morado. Aparecen en todas las selecciones de color.
+     */
+    val pastelPalette = listOf(
+        0xFFF6B3CB, // rosado
+        0xFFF4A9A3, // rojo pastel
+        0xFFF9C59A, // naranja
+        0xFFF8E39A, // amarillo
+        0xFFB7E1A9, // verde
+        0xFFA6DAF2, // celeste
+        0xFFA9BFF0, // azul pastel
+        0xFFCDB5EA, // morado
+    ).map { it.toInt() }
+
     /** Opacidad por defecto del relleno de figuras. */
     const val DEFAULT_FILL_ALPHA = 0.3f
 

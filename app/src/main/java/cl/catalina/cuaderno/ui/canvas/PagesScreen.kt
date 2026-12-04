@@ -446,9 +446,7 @@ fun BookmarkDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (c in BookmarkColors) ColorSwatch(color = c, selected = c == color, onClick = { color = c }, size = 30.dp)
-                }
+                ColorChoices(BookmarkColors, color, { color = it })
             }
         },
         confirmButton = { DialogButton(enabled = name.isNotBlank(), onClick = { onSave(name, color) }) { Text("Guardar") } },

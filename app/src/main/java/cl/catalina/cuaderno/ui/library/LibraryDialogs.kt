@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.library
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.SegmentedButton
 import cl.catalina.cuaderno.ink.PaperColor
 import cl.catalina.cuaderno.ink.AgendaLayout
@@ -100,36 +102,40 @@ fun ConfirmDialog(title: String, message: String, confirmLabel: String, onConfir
     )
 }
 
-/**
- * Lleva la cuenta de las imágenes que se importan mientras el diálogo está abierto, para borrar
- * las que al final no se usan.
- */
-private class CoverImageSession {
-    val imported = mutableStateListOf<String>()
-    fun unused(chosen: Cover) = imported.filter { it != chosen.imageFile }
+/** Imágenes propias de portada: importar con el Photo Picker y la galería "Mis imágenes". */
+interface CoverImages {
+    suspend fun import(uri: Uri): String?
+    suspend fun saved(): List<String>
+    /** Quita una imagen de la galería; false si algún cuaderno la usa. */
+    suspend fun forget(name: String): Boolean
 }
 
 /** Selector de portada: vista previa, colores, patrones e imagen propia. */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun CoverPicker(
     cover: Cover,
     onChange: (Cover) -> Unit,
-    session: CoverImageSession,
-    importImage: suspend (Uri) -> String?,
+    images: CoverImages,
 ) {
     val scope = rememberCoroutineScope()
     var importing by remember { mutableStateOf(false) }
+    // Galería "Mis imágenes": todas las imágenes propias usadas alguna vez como portada.
+    var saved by remember { mutableStateOf(emptyList<String>()) }
+    var reload by remember { mutableStateOf(0) }
+    LaunchedEffect(reload) { saved = images.saved() }
+    var forgetting by remember { mutableStateOf<String?>(null) }
+    var inUse by remember { mutableStateOf(false) }
     // Photo Picker del sistema: no requiere permisos de almacenamiento.
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             importing = true
             scope.launch {
-                val name = importImage(uri)
+                val name = images.import(uri)
                 importing = false
                 if (name != null) {
-                    session.imported += name
                     onChange(cover.copy(imageFile = name))
+                    reload++
                 }
             }
         }
@@ -159,23 +165,15 @@ private fun CoverPicker(
             Spacer(Modifier.height(10.dp))
             Text("Clásicas", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (c in Cover.presetColors) {
-                    val selected = !cover.isImage && c == cover.color && cover.pattern.classic
-                    Box(
-                        Modifier
-                            .size(30.dp)
-                            .border(if (selected) 3.dp else 0.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                            .padding(if (selected) 4.dp else 0.dp)
-                            .clip(CircleShape)
-                            .background(Color(c))
-                            .clickable {
-                                val p = if (cover.pattern.classic) cover.pattern else CoverPattern.NONE
-                                onChange(Cover(c, p))
-                            },
-                    )
-                }
-            }
+            // Colores lisos, pasteles y el arcoíris para un color propio.
+            cl.catalina.cuaderno.ui.canvas.ColorChoices(
+                colors = Cover.presetColors,
+                selected = if (!cover.isImage && cover.pattern.classic) cover.color else null,
+                onColor = { c ->
+                    val p = if (cover.pattern.classic) cover.pattern else CoverPattern.NONE
+                    onChange(Cover(c, p))
+                },
+            )
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (p in CoverPattern.entries.filter { it.classic }) {
@@ -186,6 +184,33 @@ private fun CoverPicker(
                     )
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            Text("Mis imágenes", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(6.dp))
+            if (saved.isEmpty()) {
+                Text("Las imágenes que uses de portada quedan guardadas aquí.", style = MaterialTheme.typography.bodySmall, color = cl.catalina.cuaderno.ui.theme.Cuaderno.colors.inkMuted)
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (name in saved) {
+                        val selected = cover.imageFile == name
+                        Box(
+                            Modifier
+                                .size(width = 44.dp, height = 58.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(if (selected) 2.dp else 0.dp, if (selected) ring else Color.Transparent, RoundedCornerShape(6.dp))
+                                .combinedClickable(
+                                    onClickLabel = "Usar esta imagen",
+                                    onLongClickLabel = "Quitar de mis imágenes",
+                                    onLongClick = { forgetting = name; inUse = false },
+                                ) { onChange(cover.copy(imageFile = name)) }
+                                .padding(4.dp),
+                        ) {
+                            NotebookCover(cover.copy(imageFile = name), Modifier.fillMaxSize(), shadow = cl.catalina.cuaderno.ui.theme.Shadows.small)
+                        }
+                    }
+                }
+                Text("Mantén presionada una imagen para quitarla.", style = MaterialTheme.typography.bodySmall, color = cl.catalina.cuaderno.ui.theme.Cuaderno.colors.inkMuted)
+            }
             Spacer(Modifier.height(4.dp))
             OutlinedButton(
                 enabled = !importing,
@@ -195,6 +220,30 @@ private fun CoverPicker(
             }
         }
     }
+    forgetting?.let { name ->
+        GlassDialog(
+            onDismissRequest = { forgetting = null },
+            title = { Text("¿Quitar esta imagen?") },
+            text = {
+                Text(
+                    if (inUse) "No se puede quitar: la usa un cuaderno como portada. Cámbiale la portada primero."
+                    else "Se borra de \"Mis imágenes\". Ningún cuaderno la está usando.",
+                )
+            },
+            confirmButton = {
+                if (!inUse) DialogButton(onClick = {
+                    scope.launch {
+                        if (images.forget(name)) {
+                            if (cover.imageFile == name) onChange(Cover.default)
+                            forgetting = null
+                            reload++
+                        } else inUse = true
+                    }
+                }) { Text("Quitar") }
+            },
+            dismissButton = { DialogButton(onClick = { forgetting = null }) { Text(if (inUse) "Entendido" else "Cancelar") } },
+        )
+    }
 }
 
 /** Crear cuaderno: nombre, categoría y portada. */
@@ -202,8 +251,7 @@ private fun CoverPicker(
 fun NewNotebookDialog(
     categories: List<CategoryEntity>,
     initialCategoryId: Long?,
-    importImage: suspend (Uri) -> String?,
-    discardImages: (Collection<String>) -> Unit,
+    coverImages: CoverImages,
     onCreate: (name: String, categoryId: Long?, cover: Cover, paper: PaperSpec) -> Unit,
     onCreateAgenda: (name: String, categoryId: Long?, cover: Cover, paperColor: String, options: AgendaOptions) -> Unit,
     onDismiss: () -> Unit,
@@ -215,11 +263,10 @@ fun NewNotebookDialog(
     var categoryId by remember { mutableStateOf(initialCategoryId) }
     var cover by remember { mutableStateOf(Cover.default) }
     var paper by remember { mutableStateOf(PaperSpec()) }
-    val session = remember { CoverImageSession() }
     var categoryMenu by remember { mutableStateOf(false) }
 
     GlassDialog(
-        onDismissRequest = { discardImages(session.imported); onDismiss() },
+        onDismissRequest = onDismiss,
         title = { Text("Nuevo cuaderno") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -255,7 +302,7 @@ fun NewNotebookDialog(
                     }
                 }
                 Spacer(Modifier.height(12.dp))
-                CoverPicker(cover, { cover = it }, session, importImage)
+                CoverPicker(cover, { cover = it }, coverImages)
                 Spacer(Modifier.height(16.dp))
                 if (agenda) {
                     AgendaOptionsPicker(options, { options = it }, paper.color) { paper = paper.copy(color = it) }
@@ -270,14 +317,13 @@ fun NewNotebookDialog(
             DialogButton(
                 enabled = if (agenda) options.anySection else name.isNotBlank(),
                 onClick = {
-                    discardImages(session.unused(cover))
                     if (agenda) onCreateAgenda(name.trim().ifEmpty { "Agenda ${options.year}" }, categoryId, cover, paper.color.name, options)
                     else onCreate(name.trim(), categoryId, cover, paper)
                 },
             ) { Text("Crear") }
         },
         dismissButton = {
-            DialogButton(onClick = { discardImages(session.imported); onDismiss() }) { Text("Cancelar") }
+            DialogButton(onClick = onDismiss) { Text("Cancelar") }
         },
     )
 }
@@ -348,22 +394,20 @@ private fun AgendaOptionsPicker(
 @Composable
 fun CoverDialog(
     initial: Cover,
-    importImage: suspend (Uri) -> String?,
-    discardImages: (Collection<String>) -> Unit,
+    coverImages: CoverImages,
     onSave: (Cover) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var cover by remember { mutableStateOf(initial) }
-    val session = remember { CoverImageSession() }
     GlassDialog(
-        onDismissRequest = { discardImages(session.imported); onDismiss() },
+        onDismissRequest = onDismiss,
         title = { Text("Portada") },
-        text = { CoverPicker(cover, { cover = it }, session, importImage) },
+        text = { CoverPicker(cover, { cover = it }, coverImages) },
         confirmButton = {
-            DialogButton(onClick = { discardImages(session.unused(cover)); onSave(cover) }) { Text("Guardar") }
+            DialogButton(onClick = { onSave(cover) }) { Text("Guardar") }
         },
         dismissButton = {
-            DialogButton(onClick = { discardImages(session.imported); onDismiss() }) { Text("Cancelar") }
+            DialogButton(onClick = onDismiss) { Text("Cancelar") }
         },
     )
 }

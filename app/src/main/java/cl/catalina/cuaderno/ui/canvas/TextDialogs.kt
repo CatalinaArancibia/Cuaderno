@@ -220,11 +220,7 @@ fun TextEditDialog(
                 GlassSlider(value = size, onValueChange = { size = it }, valueRange = TEXT_SIZE_RANGE)
                 Text("Color", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
-                for (row in ToolDefaults.linePalette.chunked(5)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                        for (c in row) ColorSwatch(color = c, selected = c == color, onClick = { color = c }, size = 30.dp)
-                    }
-                }
+                ColorChoices(ToolDefaults.linePalette, color, { color = it })
                 if (!isNew) Text(
                     "Si dejas el texto vacío, el bloque se elimina.",
                     style = MaterialTheme.typography.bodySmall,

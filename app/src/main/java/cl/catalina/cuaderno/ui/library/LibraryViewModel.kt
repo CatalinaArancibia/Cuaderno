@@ -324,10 +324,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissPdfError() { _pdfImport.value = PdfImportState() }
 
     /** Copia una imagen del Photo Picker al almacenamiento interno; null si falla. */
-    suspend fun importCoverImage(uri: Uri): String? = runCatching { repo.files.importCoverImage(uri) }.getOrNull()
-
-    /** Borra imágenes importadas que al final no se usaron (diálogo cancelado). */
-    fun discardCoverImages(names: Collection<String>) = names.forEach { repo.files.deleteCover(it) }
+    /** Imágenes de portada: importar y galería "Mis imágenes" (quedan guardadas para reusarlas). */
+    val coverImages = object : CoverImages {
+        override suspend fun import(uri: Uri): String? = runCatching { repo.files.importCoverImage(uri) }.getOrNull()
+        override suspend fun saved(): List<String> = repo.savedCovers()
+        override suspend fun forget(name: String): Boolean = repo.forgetCover(name)
+    }
 
     private fun launch(block: suspend () -> Unit) {
         viewModelScope.launch { block() }

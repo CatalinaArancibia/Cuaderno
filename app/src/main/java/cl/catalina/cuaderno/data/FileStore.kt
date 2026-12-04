@@ -42,28 +42,31 @@ class FileStore(private val context: Context) {
             Bitmap.createScaledBitmap(decoded, (decoded.width * scale).roundToInt(), (decoded.height * scale).roundToInt(), true)
                 .also { if (it !== decoded) decoded.recycle() }
         } else decoded
-        val name = "cover_${UUID.randomUUID()}.jpg"
+        val name = "$USER_COVER_PREFIX${UUID.randomUUID()}.jpg"
         coverFile(name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         bmp.recycle()
         name
     }
 
-    /** Copia una portada (al duplicar un cuaderno). Devuelve el nombre nuevo. */
-    fun copyCover(name: String): String? {
-        val src = coverFile(name)
-        if (!src.exists()) return null
-        val newName = "cover_${UUID.randomUUID()}.jpg"
-        src.copyTo(coverFile(newName))
-        return newName
-    }
+    /**
+     * Imágenes propias de portada guardadas ("Mis imágenes"), la más reciente primero.
+     * Las que se importan con el Photo Picker se llaman cover_*.jpg y NO se borran al cambiar
+     * la portada ni al eliminar el cuaderno: quedan para volver a usarlas.
+     */
+    fun savedCovers(): List<String> =
+        coversDir.listFiles { f -> f.name.startsWith(USER_COVER_PREFIX) }
+            ?.sortedByDescending { it.lastModified() }?.map { it.name }.orEmpty()
 
     fun deleteCover(name: String?) {
         if (name != null) coverFile(name).delete()
     }
 
+    /** Las portadas automáticas (primera página de un PDF) no son de la galería y sí se borran. */
+    fun isAutoCover(name: String) = name.startsWith(PDF_COVER_PREFIX)
+
     /** Guarda un bitmap como portada (p. ej., la primera página de un PDF). Devuelve el nombre. */
     fun saveCoverBitmap(bmp: Bitmap): String {
-        val name = "cover_${UUID.randomUUID()}.jpg"
+        val name = "$PDF_COVER_PREFIX${UUID.randomUUID()}.jpg"
         coverFile(name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
         return name
     }
@@ -151,6 +154,8 @@ class FileStore(private val context: Context) {
     }.getOrNull()?.removeSuffix(".pdf")?.removeSuffix(".PDF")?.takeIf { it.isNotBlank() }
 
     private companion object {
+        const val USER_COVER_PREFIX = "cover_"
+        const val PDF_COVER_PREFIX = "pdfcover_"
         const val MAX_COVER_PX = 1200
         const val MAX_IMAGE_PX = 2048
     }

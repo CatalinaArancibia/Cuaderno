@@ -590,8 +590,9 @@ fun EditorScreen(
             pageCount = nb.pageCount,
             dimmed = dimNav,
             onOpenPages = { showPages = true },
-            onPrevious = vm::previousPage,
-            onNext = vm::nextPage,
+            // Las flechas dan vuelta la hoja con animación; si no se puede, cambian directo.
+            onPrevious = { if (!view.turnPage(-1)) vm.previousPage() },
+            onNext = { if (!view.turnPage(1)) vm.nextPage() },
             onAddPage = vm::addPageAfterCurrent,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
