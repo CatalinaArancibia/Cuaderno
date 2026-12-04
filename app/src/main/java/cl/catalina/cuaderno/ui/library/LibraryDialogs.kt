@@ -11,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -127,15 +129,34 @@ private fun CoverPicker(
             }
         }
     }
+    val ring = cl.catalina.cuaderno.ui.theme.Cuaderno.colors.ink
     Row {
         NotebookCover(cover, Modifier.size(width = 96.dp, height = 136.dp))
         Spacer(Modifier.width(16.dp))
         Column {
-            Text("Color", style = MaterialTheme.typography.labelLarge)
+            Text("Diseños", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (d in Cover.designs) {
+                    val selected = !cover.isImage && d.color == cover.color && d.pattern == cover.pattern
+                    Box(
+                        Modifier
+                            .size(width = 44.dp, height = 58.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(if (selected) 2.dp else 0.dp, if (selected) ring else Color.Transparent, RoundedCornerShape(6.dp))
+                            .clickable(onClickLabel = "Usar esta portada") { onChange(d) }
+                            .padding(4.dp),
+                    ) {
+                        NotebookCover(d, Modifier.fillMaxSize(), shadow = cl.catalina.cuaderno.ui.theme.Shadows.small)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("Clásicas", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (c in Cover.presetColors) {
-                    val selected = !cover.isImage && c == cover.color
+                    val selected = !cover.isImage && c == cover.color && cover.pattern.classic
                     Box(
                         Modifier
                             .size(30.dp)
@@ -143,14 +164,16 @@ private fun CoverPicker(
                             .padding(if (selected) 4.dp else 0.dp)
                             .clip(CircleShape)
                             .background(Color(c))
-                            .clickable { onChange(cover.copy(color = c, imageFile = null)) },
+                            .clickable {
+                                val p = if (cover.pattern.classic) cover.pattern else CoverPattern.NONE
+                                onChange(Cover(c, p))
+                            },
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Text("Patrón", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (p in CoverPattern.entries) {
+                for (p in CoverPattern.entries.filter { it.classic }) {
                     FilterChip(
                         selected = !cover.isImage && cover.pattern == p,
                         onClick = { onChange(cover.copy(pattern = p, imageFile = null)) },

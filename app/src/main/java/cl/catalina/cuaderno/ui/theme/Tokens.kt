@@ -187,8 +187,9 @@ object Radii {
     /** Esquinas de la página del editor (= sm). */
     val page = 4.dp
     /** Portada del cuaderno: lomo y borde derecho. */
+    /** .notebook-card: rounded-l-sm (lomo) y rounded-r-md. */
     val coverSpine = 4.dp
-    val coverEdge = 12.dp
+    val coverEdge = 16.dp
 }
 
 /** Espaciados del diseño: gutter-xs 4, sm 8, md 16, lg 24, xl 32, section 48. */
@@ -212,8 +213,18 @@ object Sizes {
     val icon = 20.dp
     val iconSmall = 18.dp
     val pillHeight = 40.dp
-    val searchHeight = 48.dp
-    val fabHeight = 52.dp
+    /** Buscador de la biblioteca (h-11) y su ancho máximo (max-w-2xl). */
+    val searchHeight = 44.dp
+    val searchMaxWidth = 672.dp
+    /** .glass-fab h-12. */
+    val fabHeight = 48.dp
+    /** Botón "más" de las tarjetas de cuaderno (w-7) y su ícono. */
+    val iconButtonTiny = 28.dp
+    val iconTiny = 16.dp
+    /** Lomo de las portadas (.notebook-spine w-3.5). */
+    val coverSpine = 14.dp
+    /** Cuánto sube una tarjeta de cuaderno al presionarla (translateY -4). */
+    val cardLift = 4.dp
     val border = 1.dp
     /** Desenfoque del vidrio: botón 22, barra 28, panel 30 (backdrop-filter del diseño). */
     val blur = 28.dp
@@ -225,7 +236,14 @@ object Sizes {
 
 /** Una capa de sombra CSS: desplazamiento y, desenfoque, extensión (spread) y opacidad del tono cálido. */
 @Immutable
-data class ShadowLayer(val y: Dp, val blur: Dp, val spread: Dp, val alpha: Float)
+data class ShadowLayer(
+    val y: Dp,
+    val blur: Dp,
+    val spread: Dp,
+    val alpha: Float,
+    /** Color de la capa; null = sombra cálida rgba(45, 38, 25) (negra en el tema oscuro). */
+    val color: Color? = null,
+)
 
 /** Sombra de una superficie de vidrio: una o más capas (box-shadow del diseño). */
 @Immutable
@@ -246,9 +264,31 @@ object Shadows {
     ))
     /** Elevación de los menús desplegables (ventana emergente: no admite sombras CSS). */
     val menuElevation = 16.dp
-    /** Portadas de la biblioteca (elevación). */
-    val card = 10.dp
-    val cardPressed = 18.dp
+    /** .notebook-card: 0 16 32 -10 / .18, 0 6 14 -4 / .09, 0 1 2 / .06. */
+    val notebook = GlassShadow(listOf(
+        ShadowLayer(16.dp, 32.dp, (-10).dp, 0.18f), ShadowLayer(6.dp, 14.dp, (-4).dp, 0.09f), ShadowLayer(1.dp, 2.dp, 0.dp, 0.06f),
+    ))
+    /** .notebook-card presionada (:hover del diseño): 0 22 42 -10 / .22, 0 8 18 -4 / .10. */
+    val notebookPressed = GlassShadow(listOf(
+        ShadowLayer(22.dp, 42.dp, (-10).dp, 0.22f), ShadowLayer(8.dp, 18.dp, (-4).dp, 0.10f), ShadowLayer(1.dp, 2.dp, 0.dp, 0f),
+    ))
+    /** .glass-fab: 0 18 42 -10 / .14, 0 4 14 / .06 y un brillo blanco 0 0 18 / .75. */
+    val fab = GlassShadow(listOf(
+        ShadowLayer(18.dp, 42.dp, (-10).dp, 0.14f), ShadowLayer(4.dp, 14.dp, 0.dp, 0.06f),
+        ShadowLayer(0.dp, 18.dp, 0.dp, 0.75f, Color.White),
+    ))
+    /** shadow-sm de Tailwind: 0 1 2 / .05 (stickers, círculo arcoíris). */
+    val small = GlassShadow(listOf(ShadowLayer(1.dp, 2.dp, 0.dp, 0.05f)))
+
+    /** Mezcla dos sombras con el mismo número de capas (para animarlas). */
+    fun lerp(a: GlassShadow, b: GlassShadow, t: Float): GlassShadow = GlassShadow(
+        a.layers.zip(b.layers) { x, y ->
+            ShadowLayer(
+                androidx.compose.ui.unit.lerp(x.y, y.y, t), androidx.compose.ui.unit.lerp(x.blur, y.blur, t),
+                androidx.compose.ui.unit.lerp(x.spread, y.spread, t), x.alpha + (y.alpha - x.alpha) * t, x.color,
+            )
+        },
+    )
 }
 
 /**
@@ -260,6 +300,8 @@ object Motion {
     const val SURFACE_ENTER = 240
     const val SURFACE_EXIT = 160
     const val TOOL_SLOT = 180
+    /** Tarjetas de cuaderno: transform/box-shadow 180 ms. */
+    const val CARD = 180
     val standard = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     val enter = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
     val exit = CubicBezierEasing(0.3f, 0f, 1f, 1f)

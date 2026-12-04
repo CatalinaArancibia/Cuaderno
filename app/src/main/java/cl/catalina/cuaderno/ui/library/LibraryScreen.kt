@@ -60,6 +60,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.offset
+import cl.catalina.cuaderno.ui.theme.GlassFab
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cl.catalina.cuaderno.data.db.CategoryEntity
 import cl.catalina.cuaderno.data.db.NotebookEntity
@@ -99,9 +103,14 @@ private sealed interface LibraryDialog {
     data class DeleteNotebook(val notebook: NotebookEntity) : LibraryDialog
 }
 
-/** Alto del título "Mis cuadernos" y de la fila del buscador (para fijar el buscador arriba al desplazar). */
-private val TitleHeight = 104.dp
-private val SearchRowHeight = 76.dp
+/**
+ * Medidas del encabezado (para fijar el buscador arriba al desplazar): pt-gutter-lg (24) + fila
+ * del título (44), y el hueco del buscador (44 de alto + 8 extra para llegar a 24 antes de la
+ * primera categoría, porque la grilla separa sus filas 16 dp).
+ */
+private val HeaderTop = Spacing.l
+private val TitleHeight = 44.dp
+private val SearchSpace = Sizes.searchHeight + Spacing.s
 
 /**
  * Biblioteca: título grande en serif, buscador de vidrio que queda fijo arriba al desplazar,
@@ -143,14 +152,16 @@ fun LibraryScreen(
             with(density) {
                 val pinned = (topInset + Spacing.s).toPx()
                 if (grid.firstVisibleItemIndex > 0) pinned
-                else maxOf(pinned, (topInset + TitleHeight).toPx() - grid.firstVisibleItemScrollOffset)
+                else maxOf(pinned, (topInset + HeaderTop + TitleHeight + Spacing.m).toPx() - grid.firstVisibleItemScrollOffset)
             }
         }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().paperBackground(dots)) {
         val wide = maxWidth > 700.dp
-        val side = if (wide) Spacing.xl else Spacing.l
+        // Márgenes de 32 dp (px-gutter-xl); 5 columnas en horizontal y 3 en vertical.
+        val side = Spacing.xl
+        val columns = if (maxWidth > maxHeight) 5 else 3
         if (state.loaded && state.groups.isEmpty() && !(searching && (content.results.isNotEmpty() || content.searching))) {
             Box(Modifier.fillMaxSize().padding(horizontal = side), contentAlignment = Alignment.Center) {
                 Text(
@@ -165,20 +176,46 @@ fun LibraryScreen(
 
         LazyVerticalGrid(
             state = grid,
-            // Más columnas en horizontal, menos en vertical: el ancho mínimo decide cuántas caben.
-            columns = GridCells.Adaptive(if (wide) 168.dp else 150.dp),
-            contentPadding = PaddingValues(start = side, end = side, top = topInset, bottom = insets.calculateBottomPadding() + 120.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (wide) 36.dp else 28.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.xl),
+            columns = GridCells.Fixed(columns),
+            contentPadding = PaddingValues(start = side, end = side, top = topInset + HeaderTop, bottom = insets.calculateBottomPadding() + 120.dp),
+            // gap-gutter-lg entre tarjetas; entre filas 16 + 8 de margen inferior de cada tarjeta = 24.
+            horizontalArrangement = Arrangement.spacedBy(Spacing.l),
+            verticalArrangement = Arrangement.spacedBy(Spacing.m),
             modifier = Modifier.fillMaxSize().haze(haze),
         ) {
             item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.fillMaxWidth().height(TitleHeight), contentAlignment = Alignment.BottomStart) {
-                    Text("Mis cuadernos", style = TitleSerif, color = c.ink, modifier = Modifier.padding(bottom = Spacing.s))
+                // Título serif a la izquierda; píldoras de vidrio y "más" a la derecha.
+                Row(Modifier.fillMaxWidth().height(TitleHeight), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Mis cuadernos",
+                        style = if (wide) TitleSerif else cl.catalina.cuaderno.ui.theme.TypeScale.displayLgMobile,
+                        color = c.ink,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                        if (wide) {
+                            GlassPillButton("Importar PDF", { pdfPicker.launch(arrayOf("application/pdf")) }, symbol = Sym.pictureAsPdf)
+                            GlassPillButton("Nueva categoría", { dialog = LibraryDialog.NewCategory }, symbol = Sym.createNewFolder)
+                        } else {
+                            GlassIconButton(Sym.pictureAsPdf, "Importar PDF", { pdfPicker.launch(arrayOf("application/pdf")) }, iconSize = Sizes.iconSmall)
+                            GlassIconButton(Sym.createNewFolder, "Nueva categoría", { dialog = LibraryDialog.NewCategory }, iconSize = Sizes.iconSmall)
+                        }
+                        Box {
+                            var topMenu by remember { mutableStateOf(false) }
+                            GlassIconButton(Sym.moreHoriz, "Más opciones", { topMenu = true })
+                            GlassMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
+                                GlassMenuItem("Crear copia de seguridad", { topMenu = false; vm.createBackup() }, Sym.backup)
+                                GlassMenuItem("Restaurar copia de seguridad…", { topMenu = false; confirmRestore = true }, Sym.restore)
+                                GlassMenuItem(if (dots) "Fondo liso" else "Fondo con puntos", { topMenu = false; vm.togglePaperDots() }, Sym.texture)
+                                GlassMenuItem("Diagnóstico del lápiz", { topMenu = false; onOpenDiagnostics() }, Sym.stylus)
+                            }
+                        }
+                    }
                 }
             }
-            // Hueco donde se dibuja el buscador (que flota encima).
-            item(key = "search-space", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(SearchRowHeight - Spacing.xl)) }
+            // Hueco donde se dibuja el buscador (que flota encima y se fija arriba al desplazar).
+            item(key = "search-space", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(SearchSpace)) }
             if (searching) contentResults(content, state.query, onOpenSearchResult, vm::downloadModel)
             for (group in state.groups) {
                 if (!group.visible) continue
@@ -226,50 +263,24 @@ fun LibraryScreen(
             }
         }
 
-        // Buscador y acciones: vidrio que desenfoca la grilla que pasa por detrás.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        // Buscador (.glass-bar, 44 dp, máx. 672 dp): desenfoca la grilla que pasa por detrás.
+        SearchPill(
+            query = state.query,
+            onQueryChange = vm::setQuery,
+            haze = haze,
             modifier = Modifier
                 .offset { IntOffset(0, searchY.toInt()) }
-                .fillMaxWidth()
-                .padding(horizontal = side),
-        ) {
-            SearchPill(
-                query = state.query,
-                onQueryChange = vm::setQuery,
-                haze = haze,
-                modifier = Modifier.weight(1f, fill = !wide).widthIn(max = 560.dp).then(if (wide) Modifier.width(560.dp) else Modifier),
-            )
-            if (wide) Spacer(Modifier.weight(1f)) else Spacer(Modifier.width(Spacing.m))
-            if (wide) {
-                GlassPillButton("Importar PDF", { pdfPicker.launch(arrayOf("application/pdf")) }, symbol = Sym.pictureAsPdf, haze = haze)
-                Spacer(Modifier.width(Spacing.s))
-                GlassPillButton("Nueva categoría", { dialog = LibraryDialog.NewCategory }, symbol = Sym.createNewFolder, haze = haze)
-            } else {
-                GlassIconButton(Sym.pictureAsPdf, "Importar PDF", { pdfPicker.launch(arrayOf("application/pdf")) }, haze = haze)
-                GlassIconButton(Sym.createNewFolder, "Nueva categoría", { dialog = LibraryDialog.NewCategory }, haze = haze)
-            }
-            Spacer(Modifier.width(Spacing.xs))
-            Box {
-                var topMenu by remember { mutableStateOf(false) }
-                GlassIconButton(Sym.moreVert, "Más opciones", { topMenu = true }, haze = haze)
-                GlassMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
-                    GlassMenuItem("Crear copia de seguridad", { topMenu = false; vm.createBackup() }, Sym.backup)
-                    GlassMenuItem("Restaurar copia de seguridad…", { topMenu = false; confirmRestore = true }, Sym.restore)
-                    GlassMenuItem(if (dots) "Fondo liso" else "Fondo con puntos", { topMenu = false; vm.togglePaperDots() }, Sym.texture)
-                    GlassMenuItem("Diagnóstico del lápiz", { topMenu = false; onOpenDiagnostics() }, Sym.stylus)
-                }
-            }
-        }
+                .padding(horizontal = side)
+                .widthIn(max = Sizes.searchMaxWidth)
+                .fillMaxWidth(),
+        )
 
-        // "Nuevo cuaderno": píldora de vidrio flotante abajo a la derecha.
-        GlassPillButton(
+        // "Nuevo cuaderno": .glass-fab abajo a la derecha (bottom-gutter-lg, right-gutter-xl).
+        GlassFab(
             text = "Nuevo cuaderno",
-            onClick = { dialog = LibraryDialog.NewNotebook(state.categories.firstOrNull()?.id) },
             symbol = Sym.add,
+            onClick = { dialog = LibraryDialog.NewNotebook(state.categories.firstOrNull()?.id) },
             haze = haze,
-            height = Sizes.fabHeight,
-            elevation = Shadows.popover,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = side, bottom = insets.calculateBottomPadding() + Spacing.l),
@@ -400,20 +411,20 @@ private fun SearchPill(query: String, onQueryChange: (String) -> Unit, haze: Haz
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .height(Sizes.searchHeight)
-            .glass(CircleShape, haze)
+            .glass(CircleShape, haze, elevation = Shadows.bar)
             .padding(start = Spacing.m, end = Spacing.xs),
     ) {
         SymbolIcon(Sym.search, null, tint = c.inkMuted)
-        Spacer(Modifier.width(Spacing.m))
+        Spacer(Modifier.width(Spacing.s))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (query.isEmpty()) {
-                Text("Buscar en cuadernos y en tus notas", style = MaterialTheme.typography.bodyLarge, color = c.inkFaint, maxLines = 1)
+                Text("Buscar en cuadernos y en tus notas", style = MaterialTheme.typography.bodyMedium, color = c.inkMuted, maxLines = 1)
             }
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = c.ink),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.ink),
                 cursorBrush = SolidColor(c.accent),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -443,30 +454,40 @@ private fun CategoryHeader(
     val cat = group.category
     val c = Cuaderno.colors
     var menu by remember { mutableStateOf(false) }
-    val arrow by animateFloatAsState(if (expanded) 0f else -90f, Motion.medium(), label = "flecha")
+    // El chevron gira -90° al plegar (140 ms, state-change).
+    val arrow by animateFloatAsState(if (expanded) 0f else -90f, Motion.stateChange(), label = "flecha")
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = Spacing.m, start = (group.depth * 24).dp)
-            .clip(RoundedCornerShape(Radii.small))
-            .clickable(onClick = onToggle)
-            .padding(vertical = Spacing.xs),
+            .padding(top = Spacing.s, start = (group.depth * 24).dp),
     ) {
-        Box(Modifier.width(Sizes.touch).height(Sizes.touch), contentAlignment = Alignment.Center) {
-            SymbolIcon(Sym.expandMore, if (expanded) "Plegar" else "Desplegar", tint = c.inkMuted, modifier = Modifier.rotate(arrow))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClickLabel = if (expanded) "Plegar" else "Desplegar", onClick = onToggle)
+                .heightIn(min = Sizes.touch)
+                .padding(end = Spacing.s),
+        ) {
+            Box(Modifier.width(Spacing.l), contentAlignment = Alignment.CenterStart) {
+                SymbolIcon(Sym.expandMore, null, size = Sizes.iconSmall, tint = c.inkMuted, modifier = Modifier.rotate(arrow))
+            }
+            // Un solo estilo para todas: el nombre tal como se escribió, en title-md.
+            Text(cat?.name ?: "Sin categoría", style = MaterialTheme.typography.titleMedium, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(Spacing.s))
+            CountBadge(group.notebooks.size)
         }
-        Text(
-            cat?.name ?: "Sin categoría",
-            style = if (group.depth == 0) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-            color = c.ink,
-        )
-        Spacer(Modifier.width(Spacing.s))
-        CountBadge(group.notebooks.size)
         Spacer(Modifier.weight(1f))
         if (cat != null) {
             Box {
-                GlassIconButton(Sym.moreHoriz, "Opciones de la categoría", { menu = true }, size = Sizes.iconButtonSmall, iconSize = Sizes.iconSmall)
+                Box(
+                    Modifier
+                        .size(Sizes.touch)
+                        .clip(CircleShape)
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Opciones de ${cat.name}") { menu = true },
+                    contentAlignment = Alignment.Center,
+                ) { SymbolIcon(Sym.moreHoriz, "Opciones de la categoría", size = Sizes.iconSmall, tint = c.inkMuted) }
                 GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     GlassMenuItem("Nuevo cuaderno aquí", { menu = false; onNewNotebook() }, Sym.noteAdd)
                     if (group.depth < 4) GlassMenuItem("Nueva subcarpeta", { menu = false; onNewSubfolder() }, Sym.createNewFolder)
@@ -480,16 +501,16 @@ private fun CategoryHeader(
     }
 }
 
-/** Fecha de modificación corta: "Hoy, 14:05", "Ayer", "3 dic" o "3 dic 2025". */
+/** Fecha de modificación: "Editado hoy", "Editado ayer", "Editado 3 dic" o "Editado 3 dic 2025". */
 private fun modifiedLabel(time: Long): String {
     val now = Calendar.getInstance()
     val t = Calendar.getInstance().apply { timeInMillis = time }
     val locale = Locale("es", "CL")
     fun sameDay(a: Calendar, b: Calendar) = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
     val yesterday = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-    return when {
-        sameDay(now, t) -> "Hoy, " + SimpleDateFormat("HH:mm", locale).format(Date(time))
-        sameDay(yesterday, t) -> "Ayer"
+    return "Editado " + when {
+        sameDay(now, t) -> "hoy"
+        sameDay(yesterday, t) -> "ayer"
         now.get(Calendar.YEAR) == t.get(Calendar.YEAR) -> SimpleDateFormat("d MMM", locale).format(Date(time))
         else -> SimpleDateFormat("d MMM yyyy", locale).format(Date(time))
     }.replace(".", "")
@@ -511,20 +532,21 @@ private fun NotebookCard(
     var menu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // Al presionar, el cuaderno se eleva un poco y crece a 1,03.
-    val scale by animateFloatAsState(if (pressed) 1.03f else 1f, Motion.short(), label = "escala")
-    val lift by animateDpAsState(if (pressed) Shadows.cardPressed else Shadows.card, Motion.short(), label = "sombra")
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier) {
+    // Al presionar, el cuaderno sube 4 dp y su sombra se hace más fuerte (180 ms).
+    val t by animateFloatAsState(if (pressed) 1f else 0f, androidx.compose.animation.core.tween(Motion.CARD, easing = Motion.standard), label = "elevar")
+    val liftPx = with(LocalDensity.current) { Sizes.cardLift.toPx() }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.padding(bottom = Spacing.s)) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .aspectRatio(1f / 1.414f) // proporción A4
-                .scale(scale)
+                .aspectRatio(210f / 297f) // proporción A4
+                .graphicsLayer { translationY = -liftPx * t }
                 .combinedClickable(interaction, indication = null, onClick = onOpen, onLongClick = { menu = true }),
         ) {
-            NotebookCover(notebook.cover(), Modifier.fillMaxSize(), elevation = lift)
-            Box(Modifier.align(Alignment.TopEnd).padding(Spacing.xs)) {
-                GlassIconButton(Sym.moreHoriz, "Opciones del cuaderno", { menu = true }, size = Sizes.iconButtonSmall, iconSize = Sizes.iconSmall)
+            NotebookCover(notebook.cover(), Modifier.fillMaxSize(), shadow = Shadows.lerp(Shadows.notebook, Shadows.notebookPressed, t))
+            // "Más" de vidrio de 28 dp a 10 dp de la esquina; zona táctil de 44 dp.
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp)) {
+                GlassIconButton(Sym.moreHoriz, "Opciones de ${notebook.name}", { menu = true }, size = Sizes.iconButtonTiny, iconSize = Sizes.iconTiny)
                 GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     GlassMenuItem("Abrir", { menu = false; onOpen() }, Sym.menuBook)
                     GlassMenuItem("Renombrar", { menu = false; onRename() }, Sym.edit)
@@ -535,16 +557,16 @@ private fun NotebookCard(
                 }
             }
         }
-        Spacer(Modifier.height(Spacing.m))
+        Spacer(Modifier.height(Spacing.s))
         Text(
             notebook.name,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleMedium,
             color = c.ink,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(modifiedLabel(notebook.updatedAt), style = MaterialTheme.typography.labelSmall, color = c.inkFaint)
+        Text(modifiedLabel(notebook.updatedAt), style = MaterialTheme.typography.labelSmall, color = c.inkMuted)
     }
 }
 

@@ -33,7 +33,7 @@ object BackupManager {
     private const val RESTORE_READY = "restauracion.lista"
 
     /** Carpetas de files/ que forman parte del respaldo. */
-    val DATA_DIRS = listOf("covers", "images", "pdfs", "stickers", "templates", "audio")
+    val DATA_DIRS = listOf("covers", "images", "pdfs", "stickers", "templates", "audio", "fonts")
 
     /** Crea el respaldo en Descargas/Cuaderno. Devuelve dónde quedó. */
     suspend fun create(context: Context, repo: NotebookRepository): String = withContext(Dispatchers.IO) {

@@ -108,7 +108,12 @@ fun Modifier.glassShadow(shape: Shape, shadow: GlassShadow): Modifier {
         val outline = shape.createOutline(size, layoutDirection, this)
         val path = androidx.compose.ui.graphics.Path().apply { addOutline(outline) }.asAndroidPath()
         val layers = shadow.layers.map { l ->
-            val color = if (dark) Color.Black.copy(alpha = (l.alpha * 3f).coerceAtMost(1f)) else Palette.warmShadow(l.alpha)
+            val color = when {
+                // Brillos de color (p. ej. el blanco del botón flotante): muy tenues en oscuro.
+                l.color != null -> l.color.copy(alpha = if (dark) l.alpha * 0.08f else l.alpha)
+                dark -> Color.Black.copy(alpha = (l.alpha * 3f).coerceAtMost(1f))
+                else -> Palette.warmShadow(l.alpha)
+            }
             val spread = l.spread.toPx()
             val shaped = android.graphics.Path(path)
             if (spread != 0f && size.width > 0f && size.height > 0f) {
@@ -303,7 +308,7 @@ fun GlassPillButton(
             .height(height)
             .glass(CircleShape, haze, elevation = elevation, blur = Sizes.blurButton)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(PaddingValues(start = if (symbol != null) Spacing.m else Spacing.l, end = Spacing.l)),
+            .padding(horizontal = if (symbol != null) Spacing.m else Spacing.l),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (symbol != null) {
@@ -351,13 +356,48 @@ fun PrimaryButton(
 @Composable
 fun CountBadge(count: Int, modifier: Modifier = Modifier) {
     val c = Cuaderno.colors
+    // Pastilla del contador: surface-container-highest, label-sm, px-2 py-0.5, cifras tabulares.
     Box(
         modifier
             .clip(CircleShape)
-            .background(c.accentSoft)
-            .padding(horizontal = Spacing.s, vertical = Spacing.xs),
+            .background(if (c.isDark) Color.White.copy(alpha = 0.10f) else Palette.surfaceContainerHighest)
+            .padding(horizontal = Spacing.s, vertical = 2.dp),
     ) {
-        Text("$count", style = MaterialTheme.typography.labelSmall, color = c.inkMuted)
+        Text("$count", style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = c.inkMuted)
+    }
+}
+
+/**
+ * Botón flotante de vidrio (.glass-fab): vidrio al 68 %, borde blanco al 80 %, brillo blanco
+ * alrededor y sombra cálida, 48 dp de alto, ícono de 20 dp y texto label-lg.
+ */
+@Composable
+fun GlassFab(text: String, symbol: String, onClick: () -> Unit, modifier: Modifier = Modifier, haze: HazeState? = null) {
+    val c = Cuaderno.colors
+    val interaction = remember { MutableInteractionSource() }
+    val shape = CircleShape
+    val fill = if (c.isDark) c.glass else Color.White.copy(alpha = 0.68f)
+    Row(
+        modifier
+            .scale(pressScale(interaction, 0.98f))
+            .height(Sizes.fabHeight)
+            .glassShadow(shape, Shadows.fab)
+            .then(
+                if (haze != null) Modifier.hazeChild(
+                    haze, shape,
+                    HazeStyle(backgroundColor = c.paper, tint = HazeTint(fill), blurRadius = Sizes.blur, noiseFactor = 0f, fallbackTint = HazeTint(c.glassFallback)),
+                )
+                else Modifier.background(fill, shape),
+            )
+            .clip(shape)
+            .border(Sizes.border, if (c.isDark) c.glassEdgeTop else Color.White.copy(alpha = 0.80f), shape)
+            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = Spacing.l),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SymbolIcon(symbol, null, size = Sizes.icon, tint = c.ink)
+        Spacer(Modifier.width(Spacing.s))
+        Text(text, style = MaterialTheme.typography.labelLarge, color = c.ink)
     }
 }
 

@@ -1,5 +1,22 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.sp
+import cl.catalina.cuaderno.ink.AppFont
+import cl.catalina.cuaderno.ink.FontCatalog
+import cl.catalina.cuaderno.ui.theme.GlassIconButton
+import cl.catalina.cuaderno.ui.theme.GlassPillButton
+import cl.catalina.cuaderno.ui.theme.Sizes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import cl.catalina.cuaderno.ui.theme.GlassSlider
 import cl.catalina.cuaderno.ui.theme.Shadows
 import androidx.compose.foundation.layout.Arrangement
@@ -90,6 +107,7 @@ fun SettingsDialog(
                         GlassSlider(value = tools.shapeFillAlpha, onValueChange = onFillAlphaChange, valueRange = 0.05f..1f)
                     }
                 }
+                FontsCard()
             }
         },
         confirmButton = { DialogButton(onClick = onDismiss) { Text("Listo") } },
@@ -129,5 +147,60 @@ private fun SettingSwitch(title: String, hint: String, checked: Boolean, onChang
         }
         Spacer(Modifier.width(Spacing.m))
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+/**
+ * Fuentes importadas: "Importar fuente" abre el selector de documentos del sistema (sin
+ * permisos), la app copia el .ttf/.otf a files/fonts, comprueba que cargue y la suma a
+ * "Mis fuentes". Cada una se puede eliminar (con confirmación).
+ */
+@Composable
+private fun FontsCard() {
+    val c = Cuaderno.colors
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var toDelete by remember { mutableStateOf<AppFont?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) { FontCatalog.import(uri) }
+                busy = false
+                message = result.fold({ "Se agregó \"${it.displayName}\" a Mis fuentes." }, { it.message ?: "No se pudo importar la fuente." })
+            }
+        }
+    }
+    SettingsCard("Fuentes", Sym.textFields) {
+        Hint("Agrega tus propias fuentes .ttf u .otf. Aparecen en el selector de fuentes, en \"Mis fuentes\", y se incluyen en la copia de seguridad.")
+        Spacer(Modifier.height(Spacing.s))
+        GlassPillButton(
+            if (busy) "Importando…" else "Importar fuente",
+            {
+                picker.launch(arrayOf(
+                    "font/ttf", "font/otf", "font/sfnt", "application/x-font-ttf", "application/x-font-otf",
+                    "application/font-sfnt", "application/vnd.ms-opentype", "application/octet-stream",
+                ))
+            },
+            symbol = Sym.upload,
+            enabled = !busy,
+        )
+        message?.let { Hint(it) }
+        for (f in FontCatalog.userFonts) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(f.displayName, fontFamily = fontFamilyOf(f.key), fontSize = 20.sp, color = c.ink, maxLines = 1, modifier = Modifier.weight(1f))
+                GlassIconButton(Sym.delete, "Eliminar ${f.displayName}", { toDelete = f }, size = Sizes.iconButtonSmall, iconSize = Sizes.iconSmall, elevation = Shadows.none)
+            }
+        }
+    }
+    toDelete?.let { f ->
+        GlassDialog(
+            onDismissRequest = { toDelete = null },
+            title = { Text("¿Eliminar \"${f.displayName}\"?") },
+            text = { Text("Los textos que usan esta fuente se mostrarán en Caveat.") },
+            confirmButton = { DialogButton(onClick = { FontCatalog.delete(f); toDelete = null; message = null }) { Text("Eliminar") } },
+            dismissButton = { DialogButton(onClick = { toDelete = null }) { Text("Cancelar") } },
+        )
     }
 }

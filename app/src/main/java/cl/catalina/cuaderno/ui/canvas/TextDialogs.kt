@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -44,30 +45,85 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cl.catalina.cuaderno.ink.AppFont
+import cl.catalina.cuaderno.ink.FontGroup
+import cl.catalina.cuaderno.ui.theme.Cuaderno
+import cl.catalina.cuaderno.ui.theme.Palette
+import cl.catalina.cuaderno.ui.theme.Radii
+import cl.catalina.cuaderno.ui.theme.Sizes
+import cl.catalina.cuaderno.ui.theme.Spacing
+import cl.catalina.cuaderno.ui.theme.Sym
+import cl.catalina.cuaderno.ui.theme.SymbolIcon
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import cl.catalina.cuaderno.ink.FontCatalog
 import cl.catalina.cuaderno.ink.ToolDefaults
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-/** La fuente de la app como FontFamily de Compose (para mostrar los textos con su fuente). */
-private val familyCache = HashMap<String, FontFamily>()
-fun fontFamilyOf(key: String): FontFamily {
-    val f: AppFont = FontCatalog.byKey(key)
-    return familyCache.getOrPut(f.key) { FontFamily(Font(f.resId)) }
-}
+/** La fuente como FontFamily de Compose (para mostrar los textos con su fuente). */
+fun fontFamilyOf(key: String): FontFamily = FontFamily(FontCatalog.typeface(key))
 
-/** Fila deslizable de fuentes, cada una escrita con su propia letra. */
+/**
+ * Selector de fuentes: cada una escrita con su propia letra, agrupadas en Favoritas,
+ * Manuscritas, Caligráficas, Simples y Mis fuentes. La estrella marca o quita una favorita.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FontChooser(selected: String, onSelect: (String) -> Unit) {
+    val c = Cuaderno.colors
+    val favorites = FontCatalog.favorites
+    val all = FontCatalog.fonts
+    val sections = buildList {
+        val fav = all.filter { it.key in favorites }
+        if (fav.isNotEmpty()) add("Favoritas" to fav)
+        for (g in FontGroup.entries) {
+            val list = all.filter { it.group == g && it.key !in favorites }
+            if (list.isNotEmpty()) add(g.label to list)
+        }
+    }
+    Column {
+        for ((title, list) in sections) {
+            Text(title, style = MaterialTheme.typography.labelMedium, color = c.inkMuted, modifier = Modifier.padding(top = Spacing.s, bottom = Spacing.xs))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                for (f in list) FontItem(f, f.key == selected, f.key in favorites, { onSelect(f.key) }, { FontCatalog.toggleFavorite(f.key) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun FontItem(font: AppFont, selected: Boolean, favorite: Boolean, onClick: () -> Unit, onToggleFavorite: () -> Unit) {
+    val c = Cuaderno.colors
+    val shape = RoundedCornerShape(Radii.small)
     Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .heightIn(min = Sizes.touch)
+            .clip(shape)
+            .background(if (selected) c.accentSoft else c.glass)
+            .border(Sizes.border, if (selected) c.accent else c.divider, shape)
+            .clickable(onClickLabel = "Usar ${font.displayName}", onClick = onClick)
+            .padding(start = Spacing.m),
     ) {
-        for (f in FontCatalog.fonts) {
-            FilterChip(
-                selected = f.key == selected,
-                onClick = { onSelect(f.key) },
-                label = { Text(f.displayName, fontFamily = fontFamilyOf(f.key), fontSize = 18.sp) },
+        Text(font.displayName, fontFamily = fontFamilyOf(font.key), fontSize = 20.sp, color = c.ink, maxLines = 1)
+        Box(
+            Modifier
+                .size(Sizes.touch)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onToggleFavorite),
+            contentAlignment = Alignment.Center,
+        ) {
+            SymbolIcon(
+                Sym.star,
+                if (favorite) "Quitar ${font.displayName} de favoritas" else "Marcar ${font.displayName} como favorita",
+                size = Sizes.iconSmall,
+                tint = if (favorite) Palette.bookmarkTerracotta else c.inkFaint,
+                filled = favorite,
             )
         }
     }
