@@ -518,6 +518,27 @@ class DrawingView(context: Context) : View(context) {
 
     // Pellizco (zoom/desplazamiento)
     private var pinchCandidate = false
+    /** Cuándo empezó el posible pellizco (el zoom espera [PINCH_DELAY_MS] por si era la palma). */
+    private var pinchDownTime = 0L
+
+    /**
+     * Contactos de dedo que se consideran palma DURANTE TODA SU VIDA (hasta que se levantan):
+     * los que estaban en la pantalla cuando el lápiz tocaba o estaba cerca, y los del tamaño de
+     * una palma. Así una palma apoyada no pasa a ser "dedo" cuando se aleja el lápiz, y no
+     * estorba al zoom, al desplazamiento ni a los toques de 2 y 3 dedos.
+     */
+    private val palmIds = HashSet<Int>()
+
+    private fun markPalms(ev: MotionEvent, blocked: Boolean) {
+        val a = ev.actionMasked
+        if (a == MotionEvent.ACTION_DOWN) palmIds.clear()
+        for (i in 0 until ev.pointerCount) {
+            if (PalmRejection.isStylusTool(ev.getToolType(i))) continue
+            if (blocked || isPalmSized(ev, i)) palmIds += ev.getPointerId(i)
+        }
+    }
+
+    private fun isPalm(id: Int) = id in palmIds
     private var pinchId1 = NO_POINTER
     private var pinchId2 = NO_POINTER
     private var pinchStartCx = 0f
@@ -545,7 +566,7 @@ class DrawingView(context: Context) : View(context) {
     private val palmMajorPx = PALM_MAJOR_MM * resources.displayMetrics.xdpi / 25.4f
     private val swipeTimeoutRunnable = Runnable { if (awaitingPageSwap) resetSwipe() }
 
-    private val tapDetector = MultiFingerTapDetector(slopPx = touchSlop * 1.5f) { fingers ->
+    private val tapDetector = MultiFingerTapDetector(slopPx = touchSlop * 1.5f, isPalm = { isPalm(it) }) { fingers ->
         if (fingers == 2) onUndoGesture?.invoke() else onRedoGesture?.invoke()
     }
 
@@ -1269,7 +1290,16 @@ class DrawingView(context: Context) : View(context) {
         if (!inputEnabled && mode == Mode.NONE) return true
         val palm = StylusInput.palmRejection
         val blocked = palm.fingersBlocked(ev.eventTime)
+        markPalms(ev, blocked)
         tapDetector.onTouchEvent(ev, blocked)
+        // Un contacto que pasó a ser palma deja de contar para los gestos que ya empezó.
+        if (swipeId != NO_POINTER && isPalm(swipeId)) cancelSwipe()
+        if (fingerTapId != NO_POINTER && isPalm(fingerTapId)) fingerTapId = NO_POINTER
+        if ((pinchCandidate || mode == Mode.TRANSFORM || mode == Mode.RULER) && (isPalm(pinchId1) || isPalm(pinchId2))) {
+            if (mode == Mode.TRANSFORM) endTransform()
+            if (mode == Mode.RULER) endRulerDrag()
+            pinchCandidate = false
+        }
 
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1383,7 +1413,9 @@ class DrawingView(context: Context) : View(context) {
                         pinchId2 = NO_POINTER
                     }
                 }
+                palmIds.remove(id)
                 if (ev.actionMasked == MotionEvent.ACTION_UP) {
+                    palmIds.clear()
                     if (mode == Mode.TRANSFORM) endTransform()
                     pinchCandidate = false
                     cursorX = Float.NaN // si el lápiz sigue en hover, el listener lo vuelve a mostrar
@@ -1393,9 +1425,11 @@ class DrawingView(context: Context) : View(context) {
 
             MotionEvent.ACTION_CANCEL -> {
                 fingerTapId = NO_POINTER
+                palmIds.clear()
                 if (mode == Mode.RULER) endRulerDrag()
                 cancelSwipe()
-                cancelActive()
+                // Si el sistema anula el gesto mientras el lápiz escribe, lo ya escrito se conserva.
+                if (mode == Mode.INK && activeIsStylus && livePoints.size > 1) finishActive() else cancelActive()
                 if (mode == Mode.TRANSFORM) endTransform()
                 pinchCandidate = false
                 cursorX = Float.NaN
@@ -1407,7 +1441,7 @@ class DrawingView(context: Context) : View(context) {
 
     private fun onFingerDown(ev: MotionEvent, idx: Int, blocked: Boolean) {
         val palm = StylusInput.palmRejection
-        if (blocked) return // lápiz tocando, en hover o hace < 500 ms: es la palma
+        if (blocked || isPalm(ev.getPointerId(idx))) return // lápiz cerca o tamaño de palma: es la palma
         val fingers = fingerIndices(ev)
         if (fingers.size == 1 && mode == Mode.NONE && !palm.allowFingerDrawing && !isPalmSized(ev, idx)) {
             fingerTapId = ev.getPointerId(idx)
@@ -1429,6 +1463,7 @@ class DrawingView(context: Context) : View(context) {
             if (isDrawingMode() && !activeIsStylus) cancelActive()
             if (mode == Mode.NONE && !blocked) {
                 pinchCandidate = true
+                pinchDownTime = ev.eventTime
                 pinchId1 = ev.getPointerId(fingers[0])
                 pinchId2 = ev.getPointerId(fingers[1])
                 pinchStartCx = centroidX(ev); pinchStartCy = centroidY(ev); pinchStartSpan = span(ev)
@@ -1618,7 +1653,7 @@ class DrawingView(context: Context) : View(context) {
         val out = ArrayList<Int>(ev.pointerCount)
         for (i in 0 until ev.pointerCount) {
             if (ev.actionMasked == MotionEvent.ACTION_POINTER_UP && i == ev.actionIndex) continue
-            if (!PalmRejection.isStylusTool(ev.getToolType(i))) out += i
+            if (!PalmRejection.isStylusTool(ev.getToolType(i)) && !isPalm(ev.getPointerId(i))) out += i
         }
         return out
     }
@@ -1746,6 +1781,8 @@ class DrawingView(context: Context) : View(context) {
 
     private fun abortFingerGestures() {
         resetSwipe() // el lápiz siempre gana: la hoja vuelve a su lugar de inmediato
+        // La palma pudo estar "arrastrando" la regla con dos contactos: se suelta para que el lápiz escriba.
+        if (mode == Mode.RULER) endRulerDrag()
         if (isDrawingMode() && !activeIsStylus) cancelActive()
         // El zoom se corta sin regenerar las cachés aquí (eso demoraría el inicio del trazo).
         if (mode == Mode.TRANSFORM) endTransform(deferRebuild = true)
@@ -2372,6 +2409,8 @@ class DrawingView(context: Context) : View(context) {
     /** El pellizco empieza solo tras moverse más que el umbral, para no chocar con los toques de 2/3 dedos. */
     private fun maybeStartTransform(ev: MotionEvent) {
         if (pinchIndices(ev) == null) { pinchCandidate = false; return }
+        // Espera un instante: si en ese tiempo aparece el lápiz, eran la palma y no un pellizco.
+        if (ev.eventTime - pinchDownTime < PINCH_DELAY_MS) return
         val cx = centroidX(ev); val cy = centroidY(ev); val sp = span(ev)
         if (hypot(cx - pinchStartCx, cy - pinchStartCy) > touchSlop || kotlin.math.abs(sp - pinchStartSpan) > touchSlop) {
             pinchCandidate = false
@@ -2416,6 +2455,8 @@ class DrawingView(context: Context) : View(context) {
         const val EDGE_RESISTANCE = 0.25f
         /** Diámetro de toque (mm) desde el que se considera palma. */
         const val PALM_MAJOR_MM = 20f
+        /** Espera antes de empezar el zoom con dos dedos (por si eran la palma y llega el lápiz). */
+        const val PINCH_DELAY_MS = 90L
         /** Tiempo quieto al final del trazo para convertirlo en figura perfecta. */
         const val HOLD_MS = 500L
         /** "Quieto" = no salir de este radio (dp) mientras se cuenta el tiempo. */

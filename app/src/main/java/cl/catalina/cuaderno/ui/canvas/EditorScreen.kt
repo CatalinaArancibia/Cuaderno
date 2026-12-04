@@ -609,6 +609,7 @@ fun EditorScreen(
             onShapesChange = vm::setShapesEnabled,
             onFillChange = vm::setShapeFill,
             onFillAlphaChange = vm::setShapeFillAlpha,
+            onTextFontChange = vm::setTextFont,
             onDismiss = { showSettings = false },
         )
     }

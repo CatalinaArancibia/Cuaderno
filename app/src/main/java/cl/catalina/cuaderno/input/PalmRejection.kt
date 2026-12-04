@@ -23,7 +23,7 @@ class PalmRejection {
          * Seguro contra un HOVER_EXIT perdido: si no llegan eventos de hover en este tiempo,
          * se considera que el lápiz ya no está cerca (para no bloquear los dedos para siempre).
          */
-        const val HOVER_STALE_MS = 2_000L
+        const val HOVER_STALE_MS = 1_000L
 
         fun isStylusTool(toolType: Int) =
             toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER

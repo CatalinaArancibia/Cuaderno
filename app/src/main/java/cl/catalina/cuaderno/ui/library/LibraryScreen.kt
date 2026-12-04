@@ -1,5 +1,8 @@
 package cl.catalina.cuaderno.ui.library
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.activity.result.PickVisualMediaRequest
 import cl.catalina.cuaderno.ui.theme.GlassDialog
 import cl.catalina.cuaderno.ui.theme.DialogButton
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -128,7 +131,13 @@ fun LibraryScreen(
     val content by vm.content.collectAsState()
     val pdfImport by vm.pdfImport.collectAsState()
     val backup by vm.backup.collectAsState()
-    val dots by vm.paperDots.collectAsState()
+    val background by vm.background.collectAsState()
+    val backgroundVersion by vm.backgroundVersion.collectAsState()
+    val dots = background == LibraryBackground.DOTS
+    // Photo Picker del sistema para el fondo: no pide permisos.
+    val backgroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.importBackground(uri)
+    }
     var confirmRestore by remember { mutableStateOf(false) }
     val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.prepareRestore(uri)
@@ -162,6 +171,9 @@ fun LibraryScreen(
         // Márgenes de 32 dp (px-gutter-xl); 5 columnas en horizontal y 3 en vertical.
         val side = Spacing.xl
         val columns = if (maxWidth > maxHeight) 5 else 3
+        // Fuente del desenfoque: la imagen de fondo y la grilla (lo que pasa detrás del vidrio).
+        Box(Modifier.fillMaxSize().haze(haze)) {
+        if (background == LibraryBackground.IMAGE) LibraryBackgroundImage(vm.backgroundImage, backgroundVersion)
         if (state.loaded && state.groups.isEmpty() && !(searching && (content.results.isNotEmpty() || content.searching))) {
             Box(Modifier.fillMaxSize().padding(horizontal = side), contentAlignment = Alignment.Center) {
                 Text(
@@ -181,7 +193,7 @@ fun LibraryScreen(
             // gap-gutter-lg entre tarjetas; entre filas 16 + 8 de margen inferior de cada tarjeta = 24.
             horizontalArrangement = Arrangement.spacedBy(Spacing.l),
             verticalArrangement = Arrangement.spacedBy(Spacing.m),
-            modifier = Modifier.fillMaxSize().haze(haze),
+            modifier = Modifier.fillMaxSize(),
         ) {
             item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
                 // Título serif a la izquierda; píldoras de vidrio y "más" a la derecha.
@@ -207,7 +219,15 @@ fun LibraryScreen(
                             GlassMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
                                 GlassMenuItem("Crear copia de seguridad", { topMenu = false; vm.createBackup() }, Sym.backup)
                                 GlassMenuItem("Restaurar copia de seguridad…", { topMenu = false; confirmRestore = true }, Sym.restore)
-                                GlassMenuItem(if (dots) "Fondo liso" else "Fondo con puntos", { topMenu = false; vm.togglePaperDots() }, Sym.texture)
+                                for (b in LibraryBackground.entries) {
+                                    if (b == background || b == LibraryBackground.IMAGE) continue
+                                    GlassMenuItem(b.label, { topMenu = false; vm.setBackground(b) }, Sym.texture)
+                                }
+                                GlassMenuItem(
+                                    if (background == LibraryBackground.IMAGE) "Cambiar imagen de fondo…" else "Fondo con imagen…",
+                                    { topMenu = false; backgroundPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                    Sym.image,
+                                )
                                 GlassMenuItem("Diagnóstico del lápiz", { topMenu = false; onOpenDiagnostics() }, Sym.stylus)
                             }
                         }
@@ -262,6 +282,8 @@ fun LibraryScreen(
                 }
             }
         }
+
+        } // fin de la fuente del desenfoque
 
         // Buscador (.glass-bar, 44 dp, máx. 672 dp): desenfoca la grilla que pasa por detrás.
         SearchPill(
@@ -404,6 +426,28 @@ fun LibraryScreen(
             confirmLabel = "Eliminar",
             onConfirm = { vm.deleteNotebook(d.notebook.id); dismiss() }, onDismiss = dismiss,
         )
+    }
+}
+
+/**
+ * Imagen propia de fondo: llena la pantalla (recortada) con un velo color papel encima, para
+ * que los títulos y las tarjetas se sigan leyendo. Se decodifica fuera del hilo principal.
+ */
+@Composable
+private fun LibraryBackgroundImage(file: java.io.File, version: Long) {
+    val c = Cuaderno.colors
+    val image by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file, version) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { android.graphics.BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    image?.let {
+        androidx.compose.foundation.Image(
+            it, contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().background(c.paper.copy(alpha = if (c.isDark) 0.45f else 0.30f)))
     }
 }
 

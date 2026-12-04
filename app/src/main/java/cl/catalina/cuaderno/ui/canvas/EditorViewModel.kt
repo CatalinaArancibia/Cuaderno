@@ -1204,6 +1204,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
      * Reemplaza los trazos por el texto elegido (un paso de deshacer). Si la cantidad de líneas
      * coincide, cada línea queda en su lugar; si no, va todo en un bloque donde empezaba la escritura.
      */
+    /** Fuente que usan "Embellecer al escribir" y, de partida, "Convertir a texto" y los textos nuevos. */
+    fun setTextFont(font: String) = updateTools { it.copy(textFont = font) }
+
     fun confirmConversion(text: String, font: String) {
         val p = _recognition.value.proposal ?: return
         _recognition.update { it.copy(proposal = null) }

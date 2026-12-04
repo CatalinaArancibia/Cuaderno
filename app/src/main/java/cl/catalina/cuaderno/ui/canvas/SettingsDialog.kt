@@ -57,6 +57,7 @@ fun SettingsDialog(
     onShapesChange: (Boolean) -> Unit,
     onFillChange: (Boolean) -> Unit,
     onFillAlphaChange: (Float) -> Unit,
+    onTextFontChange: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     GlassDialog(
@@ -106,6 +107,17 @@ fun SettingsDialog(
                         )
                         GlassSlider(value = tools.shapeFillAlpha, onValueChange = onFillAlphaChange, valueRange = 0.05f..1f)
                     }
+                }
+                SettingsCard("Fuente de la escritura convertida", Sym.autoFixHigh) {
+                    Hint("La usan \"Embellecer al escribir\" y, de partida, \"Convertir a texto\" y los textos nuevos. En cada texto se puede cambiar después.")
+                    Text(
+                        "Así se verá tu letra",
+                        fontFamily = fontFamilyOf(tools.textFont),
+                        fontSize = 26.sp,
+                        color = Cuaderno.colors.ink,
+                        modifier = Modifier.padding(vertical = Spacing.s),
+                    )
+                    FontChooser(tools.textFont, onTextFontChange)
                 }
                 FontsCard()
             }

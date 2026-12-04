@@ -197,15 +197,51 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setQuery(q: String) { query.value = q }
 
-    /** Textura de puntos del fondo de la biblioteca (preferencia guardada). */
+    /**
+     * Fondo de la biblioteca: puntos, liso o una imagen propia (preferencia "fondoBiblioteca").
+     * La imagen se copia reducida a files/fondo/biblioteca.jpg. [backgroundVersion] cambia
+     * cada vez que se elige otra imagen (para recargarla).
+     */
     private val uiPrefs = app.getSharedPreferences("interfaz", android.content.Context.MODE_PRIVATE)
-    private val _paperDots = MutableStateFlow(uiPrefs.getBoolean("puntosBiblioteca", true))
-    val paperDots: StateFlow<Boolean> = _paperDots
+    private val backgroundFile = java.io.File(java.io.File(app.filesDir, "fondo"), "biblioteca.jpg")
+    private val _background = MutableStateFlow(
+        LibraryBackground.entries.firstOrNull { it.name == uiPrefs.getString("fondoBiblioteca", null) }
+            ?.takeIf { it != LibraryBackground.IMAGE || backgroundFile.exists() }
+            ?: if (uiPrefs.getBoolean("puntosBiblioteca", true)) LibraryBackground.DOTS else LibraryBackground.PLAIN,
+    )
+    val background: StateFlow<LibraryBackground> = _background
+    private val _backgroundVersion = MutableStateFlow(uiPrefs.getLong("fondoVersion", 0L))
+    val backgroundVersion: StateFlow<Long> = _backgroundVersion
+    val backgroundImage: java.io.File get() = backgroundFile
 
-    fun togglePaperDots() {
-        val v = !_paperDots.value
-        _paperDots.value = v
-        uiPrefs.edit().putBoolean("puntosBiblioteca", v).apply()
+    fun setBackground(b: LibraryBackground) {
+        _background.value = b
+        uiPrefs.edit().putString("fondoBiblioteca", b.name).apply()
+    }
+
+    /** Copia la imagen elegida en el Photo Picker (reducida a 2560 px) y la deja de fondo. */
+    fun importBackground(uri: Uri) = launch {
+        val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val resolver = getApplication<android.app.Application>().contentResolver
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 2560) sample *= 2
+                val bmp = resolver.openInputStream(uri)?.use {
+                    android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+                } ?: error("imagen ilegible")
+                backgroundFile.parentFile?.mkdirs()
+                backgroundFile.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+                bmp.recycle()
+            }.isSuccess
+        }
+        if (ok) {
+            val v = System.currentTimeMillis()
+            _backgroundVersion.value = v
+            uiPrefs.edit().putLong("fondoVersion", v).apply()
+            setBackground(LibraryBackground.IMAGE)
+        }
     }
 
     // Categorías
@@ -296,4 +332,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private fun launch(block: suspend () -> Unit) {
         viewModelScope.launch { block() }
     }
+}
+
+/** Fondos posibles de la biblioteca. */
+enum class LibraryBackground(val label: String) {
+    DOTS("Fondo con puntos"),
+    PLAIN("Fondo liso"),
+    IMAGE("Imagen propia"),
 }
