@@ -80,6 +80,10 @@ class Viewport(private val density: Float) {
     }
 
     fun fit() {
+        // La escala de "ajustar" se recalcula siempre: el espacio de la repisa pudo cambiar desde
+        // la última vez (antes quedaba la del valor provisional y la hoja real se veía más grande
+        // que su vista previa al pasar de página, con un salto al terminar).
+        updateFitScale()
         val left = chromeLeft + (viewW - chromeLeft - pageW * fitScale) / 2f
         pageToView.setScale(fitScale, fitScale)
         pageToView.postTranslate(left, top)

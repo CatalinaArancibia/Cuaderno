@@ -193,7 +193,11 @@ class DrawingView(context: Context) : View(context) {
     private val prevSize = floatArrayOf(0f, 0f)
     private val nextSize = floatArrayOf(0f, 0f)
     /** Ancho en píxeles con que se ve una página de [w] × [h] puntos al "ajustar" (para pedir su miniatura). */
-    fun fitWidthPx(w: Float, h: Float): Int = (w * viewport.fitScaleFor(w, h)).roundToInt().coerceAtLeast(1)
+    fun fitWidthPx(w: Float, h: Float): Int {
+        // Antes de conocer el tamaño de la vista, una estimación (si no saldría una miniatura de 1 px).
+        if (width == 0) return (resources.displayMetrics.widthPixels * 0.6f).roundToInt().coerceAtLeast(1)
+        return (w * viewport.fitScaleFor(w, h)).roundToInt().coerceAtLeast(1)
+    }
 
     // ------------------------------------------------------------------ lupa (Fase 15)
 
@@ -980,7 +984,13 @@ class DrawingView(context: Context) : View(context) {
         viewport.chromeLeft = leftPx
         if (width <= 0) return
         // Si la página estaba "ajustada", se vuelve a ajustar; con zoom, solo se reacomoda el borde.
-        if (atFit) resetZoom() else {
+        if (atFit) {
+            resetZoom()
+            // La escala de "ajustar" cambió: miniatura del pellizco y fondo de PDF a la nueva.
+            createOverview()
+            renderOverview(null)
+            requestPdfFull()
+        } else {
             viewport.reclamp()
             rebuildCaches()
             reportSelectionRect()
