@@ -44,12 +44,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // Capa transparente sobre la ventana donde androidx.graphics dibuja el trazo en curso
+        // directo en pantalla (baja latencia). No recibe toques: pasan al lienzo de abajo.
+        val inkSurface = android.view.SurfaceView(this).apply {
+            setZOrderOnTop(true)
+            holder.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+            isClickable = false
+            isFocusable = false
+        }
         setContentView(
             FrameLayout(this).apply {
                 addView(canvas, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                addView(inkSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 addView(ui, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             },
         )
+        canvas.attachLowLatency(inkSurface)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

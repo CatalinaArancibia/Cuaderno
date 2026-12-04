@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.editor
 
+import cl.catalina.cuaderno.ink.model.StickyNoteElement
 import android.graphics.RectF
 import cl.catalina.cuaderno.ink.model.ImageElement
 import cl.catalina.cuaderno.ink.model.PageElement
@@ -87,6 +88,7 @@ object Geometry {
             is ImageElement -> boxHitBySweptCircle(e.bounds, e.corners, x0, y0, x1, y1, r)
             is TapeElement -> boxHitBySweptCircle(e.bounds, e.corners, x0, y0, x1, y1, r)
             is LinkElement -> boxHitBySweptCircle(e.bounds, e.corners, x0, y0, x1, y1, r)
+            is StickyNoteElement -> boxHitBySweptCircle(e.bounds, e.corners, x0, y0, x1, y1, r)
         }
 
     /** Texto o imagen: se borra si el recorrido toca o entra en su recuadro (girado). */
@@ -113,6 +115,8 @@ object Geometry {
 
     /** ¿El punto (en página) toca la imagen? */
     fun imageContains(i: ImageElement, x: Float, y: Float): Boolean = pointInPolygon(x, y, i.corners)
+
+    fun stickyContains(n: StickyNoteElement, x: Float, y: Float): Boolean = pointInPolygon(x, y, n.corners)
 
     private fun shapeHitBySweptCircle(s: ShapeElement, x0: Float, y0: Float, x1: Float, y1: Float, r: Float): Boolean {
         val b = s.bounds
@@ -153,6 +157,7 @@ object Geometry {
             is ImageElement -> boxInsideLasso(e.bounds, e.corners, poly, polyBounds, minFraction)
             is TapeElement -> boxInsideLasso(e.bounds, e.corners, poly, polyBounds, minFraction)
             is LinkElement -> boxInsideLasso(e.bounds, e.corners, poly, polyBounds, minFraction)
+            is StickyNoteElement -> boxInsideLasso(e.bounds, e.corners, poly, polyBounds, minFraction)
         }
 
     /** Recuadro (texto o imagen) dentro del lazo: se miran las 4 esquinas y el centro. */

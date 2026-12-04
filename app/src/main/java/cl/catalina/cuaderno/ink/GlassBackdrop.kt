@@ -43,6 +43,9 @@ class GlassBackdrop(private val onReady: () -> Unit) {
 
     val hasRegions: Boolean get() = regions.isNotEmpty()
 
+    /** Copias de los rectángulos de vidrio (para no dibujar el trazo rápido encima de la repisa). */
+    fun regionRects(): List<RectF> = regions.map { RectF(it.rect) }
+
     fun setRegions(list: List<Pair<RectF, Float>>) {
         regions.clear()
         list.mapTo(regions) { Region(RectF(it.first), it.second) }

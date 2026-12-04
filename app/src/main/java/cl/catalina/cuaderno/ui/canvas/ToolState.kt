@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ink.model.StickyShape
 import android.content.Context
 import cl.catalina.cuaderno.ink.EraserMode
 import cl.catalina.cuaderno.ink.FontCatalog
@@ -48,6 +49,11 @@ data class ToolState(
     /** Relleno de las figuras perfectas cerradas, y su opacidad. */
     val shapeFill: Boolean = false,
     val shapeFillAlpha: Float = ToolDefaults.DEFAULT_FILL_ALPHA,
+    /** Post-it: color y ancho con que se crea (en ToolStyle.width), y su forma. */
+    val sticky: ToolStyle = ToolStyle(ToolDefaults.pastelPalette[3], ToolDefaults.DEFAULT_STICKY_SIZE),
+    val stickyShape: StickyShape = StickyShape.SQUARE,
+    /** Trazo de baja latencia con androidx.graphics (experimental). */
+    val lowLatency: Boolean = true,
 ) {
     val eraserSelected: Boolean get() = selection == ToolSelection.ERASER
 
@@ -62,6 +68,7 @@ data class ToolState(
         get() = when (selection) {
             ToolSelection.LINE -> line
             ToolSelection.TAPE -> tape
+            ToolSelection.STICKY -> sticky
             else -> styleOf(currentTool)
         }
 
@@ -72,6 +79,7 @@ data class ToolState(
         get() = when (selection) {
             ToolSelection.LINE -> "line"
             ToolSelection.TAPE -> "tape"
+            ToolSelection.STICKY -> "sticky"
             else -> currentTool.name
         }
 
@@ -101,6 +109,7 @@ data class ToolState(
         InkTool.HIGHLIGHTER.name -> ToolDefaults.palette(InkTool.HIGHLIGHTER).take(ToolDefaults.FAVORITE_SLOTS)
         "line" -> ToolDefaults.linePalette.take(ToolDefaults.FAVORITE_SLOTS)
         "tape" -> ToolDefaults.tapePalette.take(ToolDefaults.FAVORITE_SLOTS)
+        "sticky" -> listOf(3, 0, 5, 4, 7).map { ToolDefaults.pastelPalette[it] }
         else -> baseFavorites
     }.let { list -> if (list.size >= ToolDefaults.FAVORITE_SLOTS) list else (list + baseFavorites).take(ToolDefaults.FAVORITE_SLOTS) }
 }
@@ -113,6 +122,16 @@ class ToolPreferences(context: Context) {
 
     private val prefs = context.getSharedPreferences("herramientas", Context.MODE_PRIVATE)
 
+    /**
+     * Cambio único a los favoritos pastel: cada casilla que todavía tiene el color por defecto
+     * de antes pasa al nuevo; las que se fijaron a mano se respetan.
+     */
+    private fun toPastelFavorites(list: List<Int>): List<Int> = list.mapIndexed { i, col ->
+        if (col == ToolDefaults.oldDefaultFavorites[i]) ToolDefaults.defaultFavorites[i] else col
+    }
+
+    private val INK_KEYS = setOf(InkTool.BALLPOINT.name, InkTool.FOUNTAIN.name, InkTool.PENCIL.name)
+
     private inline fun <reified E : Enum<E>> enumPref(key: String, default: E): E =
         prefs.getString(key, null)?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: default
 
@@ -124,25 +143,29 @@ class ToolPreferences(context: Context) {
                     .coerceIn(ToolDefaults.widthRange(tool)),
             )
         }
+        val pastelUpgrade = !prefs.getBoolean("favPasteles", false)
         val favorites = prefs.getString("favorites", null)
             ?.split(',')
             ?.mapNotNull { it.toLongOrNull()?.toInt() }
             ?.takeIf { it.size == ToolDefaults.FAVORITE_SLOTS }
+            ?.let { if (pastelUpgrade) toPastelFavorites(it) else it }
             ?: ToolDefaults.defaultFavorites
         // Compatibilidad con la Fase 3, que guardaba solo "eraserSelected".
         val legacyEraser = prefs.getBoolean("eraserSelected", false)
-        return ToolState(
+        val state = ToolState(
             selection = enumPref("selection", if (legacyEraser) ToolSelection.ERASER else ToolSelection.INK),
             currentTool = enumPref("currentTool", InkTool.BALLPOINT),
             styles = styles,
             baseFavorites = favorites,
-            favoriteRecency = (InkTool.entries.map { it.name } + listOf("line", "tape")).mapNotNull { key ->
+            favoriteRecency = (InkTool.entries.map { it.name } + listOf("line", "tape", "sticky")).mapNotNull { key ->
                 prefs.getString("favRecency.$key", null)?.split(',')?.mapNotNull { it.toIntOrNull() }
                     ?.filter { it in 0 until ToolDefaults.FAVORITE_SLOTS }?.takeIf { it.isNotEmpty() }?.let { key to it }
             }.toMap(),
-            favoritesByKey = (InkTool.entries.map { it.name } + listOf("line", "tape")).mapNotNull { key ->
+            favoritesByKey = (InkTool.entries.map { it.name } + listOf("line", "tape", "sticky")).mapNotNull { key ->
                 prefs.getString("favorites.$key", null)?.split(',')?.mapNotNull { it.toLongOrNull()?.toInt() }
-                    ?.takeIf { it.size == ToolDefaults.FAVORITE_SLOTS }?.let { key to it }
+                    ?.takeIf { it.size == ToolDefaults.FAVORITE_SLOTS }
+                    ?.let { if (pastelUpgrade && key in INK_KEYS) toPastelFavorites(it) else it }
+                    ?.let { key to it }
             }.toMap(),
             nibAngleDeg = prefs.getFloat("nibAngle", ToolDefaults.DEFAULT_NIB_ANGLE),
             smoothing = prefs.getInt("smoothing", 0),
@@ -165,7 +188,18 @@ class ToolPreferences(context: Context) {
             ),
             shapeFill = prefs.getBoolean("shapeFill", false),
             shapeFillAlpha = prefs.getFloat("shapeFillAlpha", ToolDefaults.DEFAULT_FILL_ALPHA).coerceIn(0.05f, 1f),
+            sticky = ToolStyle(
+                color = prefs.getInt("sticky.color", ToolDefaults.pastelPalette[3]),
+                width = prefs.getFloat("sticky.size", ToolDefaults.DEFAULT_STICKY_SIZE).coerceIn(ToolDefaults.stickySizeRange),
+            ),
+            stickyShape = enumPref("sticky.shape", StickyShape.SQUARE),
+            lowLatency = prefs.getBoolean("lowLatency", true),
         )
+        if (pastelUpgrade) {
+            save(state) // guarda los favoritos ya cambiados
+            prefs.edit().putBoolean("favPasteles", true).apply()
+        }
+        return state
     }
 
     fun save(state: ToolState) {
@@ -197,6 +231,10 @@ class ToolPreferences(context: Context) {
             putFloat("tape.width", state.tape.width)
             putBoolean("shapeFill", state.shapeFill)
             putFloat("shapeFillAlpha", state.shapeFillAlpha)
+            putInt("sticky.color", state.sticky.color)
+            putFloat("sticky.size", state.sticky.width)
+            putString("sticky.shape", state.stickyShape.name)
+            putBoolean("lowLatency", state.lowLatency)
         }.apply() // apply() escribe en segundo plano, sin bloquear la UI
     }
 }

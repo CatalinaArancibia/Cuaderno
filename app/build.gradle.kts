@@ -66,6 +66,8 @@ dependencies {
     implementation(libs.mlkit.text.recognition)
     implementation(libs.haze)
     implementation(libs.androidx.work.runtime.ktx)
+    // Trazo de baja latencia (búfer frontal sobre un SurfaceView), de Google.
+    implementation(libs.androidx.graphics.core)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

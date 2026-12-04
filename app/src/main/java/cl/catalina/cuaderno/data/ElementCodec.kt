@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.data
 
+import cl.catalina.cuaderno.ink.model.StickyShape
+import cl.catalina.cuaderno.ink.model.StickyNoteElement
 import cl.catalina.cuaderno.ink.model.ImageElement
 import cl.catalina.cuaderno.ink.model.InkTool
 import cl.catalina.cuaderno.ink.model.LineStyle
@@ -30,6 +32,7 @@ object ElementCodec {
     const val TYPE_IMAGE = "image"
     const val TYPE_TAPE = "tape"
     const val TYPE_LINK = "link"
+    const val TYPE_STICKY = "sticky"
 
     private const val SHAPE_VERSION: Byte = 1
 
@@ -40,6 +43,7 @@ object ElementCodec {
         is ImageElement -> TYPE_IMAGE
         is TapeElement -> TYPE_TAPE
         is LinkElement -> TYPE_LINK
+        is StickyNoteElement -> TYPE_STICKY
     }
 
     fun encode(e: PageElement): ByteArray = when (e) {
@@ -49,6 +53,7 @@ object ElementCodec {
         is ImageElement -> encodeImage(e)
         is TapeElement -> encodeTape(e)
         is LinkElement -> encodeLink(e)
+        is StickyNoteElement -> encodeSticky(e)
     }
 
     /** null si el tipo es desconocido (p. ej., datos de una versión futura de la app). */
@@ -59,6 +64,7 @@ object ElementCodec {
         TYPE_IMAGE -> decodeImage(id, data)
         TYPE_TAPE -> decodeTape(id, data)
         TYPE_LINK -> decodeLink(id, data)
+        TYPE_STICKY -> decodeSticky(id, data)
         else -> null
     }
 
@@ -82,6 +88,28 @@ object ElementCodec {
         val page = buf.getLong().takeIf { it >= 0 }
         val url = ByteArray(buf.getInt()).also { buf.get(it) }.toString(Charsets.UTF_8).ifEmpty { null }
         return LinkElement(x, y, w, h, page, url, id)
+    }
+
+    private const val STICKY_VERSION: Byte = 1
+
+    fun encodeSticky(n: StickyNoteElement): ByteArray {
+        val buf = ByteBuffer.allocate(1 + 1 + 5 * 4 + 4).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put(STICKY_VERSION)
+        buf.put(n.shape.ordinal.toByte())
+        buf.putFloat(n.x).putFloat(n.y).putFloat(n.width).putFloat(n.height).putFloat(n.rotation)
+        buf.putInt(n.color)
+        return buf.array()
+    }
+
+    fun decodeSticky(id: Long, data: ByteArray): StickyNoteElement {
+        val buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        val version = buf.get()
+        require(version == STICKY_VERSION) { "Versión de post-it desconocida: $version" }
+        val shape = StickyShape.entries.getOrElse(buf.get().toInt()) { StickyShape.SQUARE }
+        return StickyNoteElement(
+            shape = shape, x = buf.getFloat(), y = buf.getFloat(), width = buf.getFloat(),
+            height = buf.getFloat(), rotation = buf.getFloat(), color = buf.getInt(), id = id,
+        )
     }
 
     private const val TAPE_VERSION: Byte = 1

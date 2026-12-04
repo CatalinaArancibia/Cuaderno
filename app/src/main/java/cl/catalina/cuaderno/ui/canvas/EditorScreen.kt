@@ -234,12 +234,19 @@ fun EditorScreen(
             view.shapeFillAlpha = if (tools.shapeFill) tools.shapeFillAlpha else null
             view.tapeColor = tools.tape.color
             view.tapeWidth = tools.tape.width
+            view.stickyShape = tools.stickyShape
+            view.lowLatencyEnabled = tools.lowLatency
+            view.stickyColor = tools.sticky.color
+            view.stickySize = tools.sticky.width
             view.rulerVisible = rulerOn
             view.audioClock = if (showAudio) vm::audioClock else null
             // Con el audio abierto, tocar un trazo salta a ese momento; si no, la agenda navega.
             view.onPageTap = if (showAudio) { px, py -> vm.seekToStrokeAt(px, py) } else { px, py -> vm.agendaTap(px, py) }
             view.magnifierOn = magOn
             view.verticalPaging = nb.notebook?.pageDirection == "VERTICAL"
+            // Antes de pasarle nada de la página nueva, el lienzo congela lo que se ve (fundido).
+            view.beginPageChange(nb.pageId)
+            view.beginPageChange(page.pageId)
             view.inputEnabled = page.loaded
             view.setPageSetup(nb.pageWidth, nb.pageHeight, nb.pdf)
             view.prefetchPdf(nb.nextPdf, nb.nextPageWidth, nb.nextPageHeight)
@@ -299,6 +306,10 @@ fun EditorScreen(
                 SecondaryTool.TAPE ->
                     if (tools.selection == ToolSelection.TAPE) togglePanel(ShelfPanel.OPTIONS) else { panel = ShelfPanel.NONE; vm.selectTape() }
                 SecondaryTool.LASER -> { panel = ShelfPanel.NONE; vm.selectLaser() }
+                // Al elegir el post-it se abre su panel (forma, color y tamaño) para empezar rápido.
+                SecondaryTool.STICKY ->
+                    if (tools.selection == ToolSelection.STICKY) togglePanel(ShelfPanel.OPTIONS)
+                    else { vm.selectSticky(); panel = ShelfPanel.OPTIONS }
                 SecondaryTool.SHAPES -> {
                     panel = ShelfPanel.NONE
                     val on = !tools.shapesEnabled
@@ -320,6 +331,7 @@ fun EditorScreen(
         val optionsAnchor = when (tools.selection) {
             ToolSelection.LINE -> if (SecondaryTool.LINE in shownRecents) "LINE" else "tools"
             ToolSelection.TAPE -> if (SecondaryTool.TAPE in shownRecents) "TAPE" else "tools"
+            ToolSelection.STICKY -> if (SecondaryTool.STICKY in shownRecents) "STICKY" else "tools"
             ToolSelection.ERASER -> "ERASER"
             else -> tools.currentTool.name
         }
@@ -477,6 +489,14 @@ fun EditorScreen(
                         onAddFavorite = vm::addFavorite,
                         onStyleChange = vm::setLineStyle,
                     )
+                    tools.selection == ToolSelection.STICKY -> StickyOptionsPanel(
+                        tools = tools,
+                        onShape = vm::setStickyShape,
+                        onSizeChange = vm::setWidth,
+                        onColorChange = vm::setColor,
+                        onPinFavorite = vm::pinFavorite,
+                        onAddFavorite = vm::addFavorite,
+                    )
                     tools.selection == ToolSelection.TAPE -> StyleOptionsPanel(
                         title = "Cinta adhesiva",
                         preview = { m -> TapePreview(tools.tape, m) },
@@ -611,6 +631,7 @@ fun EditorScreen(
             onFillChange = vm::setShapeFill,
             onFillAlphaChange = vm::setShapeFillAlpha,
             onTextFontChange = vm::setTextFont,
+            onLowLatencyChange = vm::setLowLatency,
             onDismiss = { showSettings = false },
         )
     }

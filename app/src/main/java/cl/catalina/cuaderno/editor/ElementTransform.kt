@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.editor
 
+import cl.catalina.cuaderno.ink.model.StickyNoteElement
 import cl.catalina.cuaderno.data.Ids
 import cl.catalina.cuaderno.ink.model.ImageElement
 import cl.catalina.cuaderno.ink.model.PageElement
@@ -77,6 +78,7 @@ object ElementTransform {
         is ImageElement -> e // una imagen no tiene color de tinta
         is TapeElement -> e.copy(color = color)
         is LinkElement -> e
+        is StickyNoteElement -> e.copy(color = color)
     }
 
     private fun transformed(e: PageElement, t: Affine, id: Long): PageElement = when (e) {
@@ -117,6 +119,12 @@ object ElementTransform {
             x1 = t.mapX(e.x1, e.y1), y1 = t.mapY(e.x1, e.y1),
             x2 = t.mapX(e.x2, e.y2), y2 = t.mapY(e.x2, e.y2),
             width = e.width * t.scale, id = id,
+        )
+        // El post-it gira alrededor de su esquina superior izquierda, como la imagen.
+        is StickyNoteElement -> e.copy(
+            x = t.mapX(e.x, e.y), y = t.mapY(e.x, e.y),
+            width = e.width * t.scale, height = e.height * t.scale,
+            rotation = e.rotation + t.rotationDeg, id = id,
         )
         // El enlace es un rectángulo recto: se mueve y escala con la selección (sin girar).
         is LinkElement -> {

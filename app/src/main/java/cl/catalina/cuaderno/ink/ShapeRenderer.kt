@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ink
 
+import cl.catalina.cuaderno.ink.model.StickyShape
+import cl.catalina.cuaderno.ink.model.StickyNoteElement
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.Paint
@@ -92,6 +94,80 @@ object ElementRenderer {
         is ImageElement -> ImageCache.draw(canvas, e, paint)
         is TapeElement -> TapeRenderer.draw(canvas, e, paint)
         is LinkElement -> LinkRenderer.draw(canvas, e, paint)
+        is StickyNoteElement -> StickyRenderer.draw(canvas, e, paint)
+    }
+}
+
+/**
+ * Post-it: papel de color con una sombra suave. El cuadrado y el rectángulo llevan la esquina
+ * de abajo a la derecha apenas doblada; la estrella tiene 5 puntas y el círculo es una elipse
+ * que llena el recuadro.
+ */
+object StickyRenderer {
+    private val path = ThreadLocal.withInitial { android.graphics.Path() }
+    private val fill = ThreadLocal.withInitial { Paint(Paint.ANTI_ALIAS_FLAG) }
+
+    fun outline(n: StickyNoteElement, out: android.graphics.Path) {
+        out.reset()
+        val w = n.width
+        val h = n.height
+        when (n.shape) {
+            StickyShape.SQUARE, StickyShape.RECTANGLE -> {
+                val f = kotlin.math.min(w, h) * 0.12f // esquina doblada
+                out.moveTo(0f, 0f); out.lineTo(w, 0f); out.lineTo(w, h - f); out.lineTo(w - f, h); out.lineTo(0f, h); out.close()
+            }
+            StickyShape.CIRCLE -> out.addOval(0f, 0f, w, h, android.graphics.Path.Direction.CW)
+            StickyShape.STAR -> {
+                val cx = w / 2f
+                val cy = h * 0.53f
+                for (i in 0 until 10) {
+                    val outer = i % 2 == 0
+                    val a = Math.toRadians(-90.0 + i * 36.0)
+                    val rx = (if (outer) w / 2f else w * 0.21f)
+                    val ry = (if (outer) h * 0.53f else h * 0.22f)
+                    val px = cx + rx * kotlin.math.cos(a).toFloat()
+                    val py = cy + ry * kotlin.math.sin(a).toFloat()
+                    if (i == 0) out.moveTo(px, py) else out.lineTo(px, py)
+                }
+                out.close()
+            }
+        }
+    }
+
+    fun draw(canvas: Canvas, n: StickyNoteElement, @Suppress("UNUSED_PARAMETER") paint: Paint) {
+        val p = path.get()!!
+        val f = fill.get()!!
+        outline(n, p)
+        canvas.save()
+        canvas.translate(n.x, n.y)
+        canvas.rotate(n.rotation)
+        val unit = kotlin.math.min(n.width, n.height)
+        // Sombra cálida bajo el papel.
+        f.shader = null
+        f.style = Paint.Style.FILL
+        f.color = n.color or 0xFF000000.toInt()
+        f.setShadowLayer(unit * 0.05f, unit * 0.01f, unit * 0.03f, 0x38000000)
+        canvas.drawPath(p, f)
+        f.clearShadowLayer()
+        // Luz suave de arriba hacia abajo, como papel.
+        f.shader = android.graphics.LinearGradient(
+            0f, 0f, 0f, n.height, 0x1AFFFFFF, 0x0A000000, android.graphics.Shader.TileMode.CLAMP,
+        )
+        canvas.drawPath(p, f)
+        f.shader = null
+        if (n.shape == StickyShape.SQUARE || n.shape == StickyShape.RECTANGLE) {
+            val c = unit * 0.12f
+            p.reset()
+            p.moveTo(n.width, n.height - c); p.lineTo(n.width - c, n.height - c); p.lineTo(n.width - c, n.height); p.close()
+            f.color = darker(n.color)
+            canvas.drawPath(p, f)
+        }
+        canvas.restore()
+    }
+
+    private fun darker(c: Int): Int {
+        fun ch(sh: Int) = (((c shr sh) and 0xFF) * 0.82f).toInt()
+        return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
 }
 

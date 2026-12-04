@@ -128,6 +128,58 @@ class DrawingView(context: Context) : View(context) {
     /** Dirección de páginas del cuaderno (Fase 15): true = se pasan deslizando hacia arriba/abajo. */
     var verticalPaging: Boolean = false
 
+    // ------------------------------------------------------------------ trazo de baja latencia
+
+    /** Capa de búfer frontal (androidx.graphics); null si no hay SurfaceView o Android < 10. */
+    private var lowLatency: LowLatencyInk? = null
+    private var lowLatencySurface: android.view.SurfaceView? = null
+    /** Interruptor de Ajustes ("Trazo de baja latencia"). */
+    var lowLatencyEnabled = true
+        set(v) { field = v; if (!v) lowLatency?.clearNow() }
+
+    /** MainActivity le pasa el SurfaceView transparente que está sobre la ventana. */
+    fun attachLowLatency(surface: android.view.SurfaceView) {
+        lowLatencySurface = surface
+        surface.visibility = visibility
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            lowLatency = runCatching { LowLatencyInk(surface) }.getOrNull()
+        }
+    }
+
+    override fun setVisibility(visibility: Int) {
+        super.setVisibility(visibility)
+        if (visibility != VISIBLE) lowLatency?.clearNow()
+        lowLatencySurface?.visibility = visibility
+    }
+
+    /** Manda a la capa rápida el tramo nuevo del trazo (los mismos puntos que va a dibujar el lienzo). */
+    private fun sendLowLatency(from: Int, n: Int, style: cl.catalina.cuaderno.ink.model.StrokeStyle) {
+        val ll = lowLatency ?: return
+        if (!lowLatencyEnabled || Color.alpha(activeStyle.color) != 255) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        ll.render(
+            LowLatencyInk.Segment(
+                points = ArrayList(livePoints.subList(from, n)),
+                style = style,
+                matrix = Matrix(viewport.pageToView),
+                clip = RectF(pageRect),
+                excluded = glass.regionRects(),
+                first = liveDrawn == 0,
+            ),
+        )
+    }
+
+    private fun endLowLatency(cancel: Boolean) {
+        val ll = lowLatency ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (cancel) ll.clearNow() else ll.endStroke(this)
+    }
+
+    /** Post-it que se crea al tocar con la herramienta post-it. */
+    var stickyShape: cl.catalina.cuaderno.ink.model.StickyShape = cl.catalina.cuaderno.ink.model.StickyShape.SQUARE
+    var stickyColor: Int = 0xFFF8E39A.toInt()
+    var stickySize: Float = ToolDefaults.DEFAULT_STICKY_SIZE
+
     /**
      * Vista previa de la página anterior y la siguiente (miniaturas a la escala de "ajustar"): se
      * ven junto a la hoja mientras se desliza para pasar de página.
@@ -211,6 +263,10 @@ class DrawingView(context: Context) : View(context) {
     /** Al salir del editor: se sueltan los callbacks (el lienzo vive lo mismo que la Activity). */
     fun clearCallbacks() {
         cancelActive()
+        // Al cerrar el cuaderno: la próxima página que se abra no se funde con esta.
+        endTransition()
+        shownPageId = null
+        transitionTarget = null
         onElementAdded = null
         onElementsErased = null
         onSelectionChanged = null
@@ -853,9 +909,11 @@ class DrawingView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         cl.catalina.cuaderno.input.LatencyMeter.onCanvasDraw() // solo anota un número
-        drawFrame(canvas)
-        // Fondo desenfocado bajo la repisa y los paneles de vidrio (no durante zoom/desplazamiento).
-        if (glass.hasRegions && mode != Mode.TRANSFORM && swipeOffset == 0f) glass.draw(canvas)
+        if (!drawTransition(canvas)) drawFrame(canvas)
+        // Fondo desenfocado bajo la repisa y los paneles de vidrio. Se dibuja SIEMPRE, también
+        // durante el zoom, el desplazamiento y al pasar de página (con la última copia, que se
+        // rehace al quedar todo quieto): así el vidrio se ve igual en todo momento.
+        if (glass.hasRegions) glass.draw(canvas)
         if (glassJustBuilt) glassJustBuilt = false else scheduleGlassRebuild()
     }
 
@@ -1090,6 +1148,24 @@ class DrawingView(context: Context) : View(context) {
     private fun textAt(px: Float, py: Float): TextElement? =
         elements.lastOrNull { it is TextElement && Geometry.textContains(it, px, py) } as? TextElement
 
+    /**
+     * Deja un post-it centrado donde se tocó (dentro de la página). Se agrega como cualquier
+     * elemento, así se puede deshacer, y queda seleccionado para moverlo o cambiar su tamaño.
+     */
+    private fun placeSticky(px: Float, py: Float) {
+        val w = stickySize.coerceAtMost(pageRect.width())
+        val h = (w / stickyShape.aspect).coerceAtMost(pageRect.height())
+        val x = (px - w / 2f).coerceIn(pageRect.left, pageRect.right - w)
+        val y = (py - h / 2f).coerceIn(pageRect.top, pageRect.bottom - h)
+        val note = cl.catalina.cuaderno.ink.model.StickyNoteElement(stickyShape, x, y, w, h, stickyColor or 0xFF000000.toInt())
+        onElementAdded?.invoke(note)
+    }
+
+    /** El post-it de más arriba bajo el punto, si hay. */
+    private fun stickyAt(px: Float, py: Float): cl.catalina.cuaderno.ink.model.StickyNoteElement? =
+        elements.lastOrNull { it is cl.catalina.cuaderno.ink.model.StickyNoteElement && Geometry.stickyContains(it, px, py) }
+            as? cl.catalina.cuaderno.ink.model.StickyNoteElement
+
     /** La imagen de más arriba bajo el punto, si hay. */
     private fun imageAt(px: Float, py: Float): ImageElement? =
         elements.lastOrNull { it is ImageElement && Geometry.imageContains(it, px, py) } as? ImageElement
@@ -1162,7 +1238,21 @@ class DrawingView(context: Context) : View(context) {
                 val tapped = if (tap) textAt(selStartX, selStartY) else null
                 // Tocar una imagen la selecciona (para moverla, cambiar su tamaño o girarla).
                 val tappedImage = if (tap && tapped == null) imageAt(selStartX, selStartY) else null
-                if (tapped != null) {
+                // Tocar un post-it lo selecciona junto con lo escrito encima (se mueven juntos).
+                val tappedSticky = if (tap && tapped == null) stickyAt(selStartX, selStartY) else null
+                if (tappedSticky != null) {
+                    val poly = tappedSticky.corners
+                    val pb = Geometry.polygonBounds(poly)
+                    val i0 = elements.indexOfFirst { it.id == tappedSticky.id }
+                    val ids = HashSet<Long>().apply {
+                        add(tappedSticky.id)
+                        elements.forEachIndexed { i, e ->
+                            if (i > i0 && e !is ImageElement && e !is LinkElement && Geometry.elementInsideLasso(e, poly, pb, 0.5f)) add(e.id)
+                        }
+                    }
+                    setSelection(ids)
+                    onSelectionChanged?.invoke(ids)
+                } else if (tapped != null) {
                     val ids = setOf(tapped.id)
                     setSelection(ids)
                     onSelectionChanged?.invoke(ids)
@@ -1223,6 +1313,7 @@ class DrawingView(context: Context) : View(context) {
         val opaque = if (Color.alpha(activeStyle.color) == 255) activeStyle
         else activeStyle.copy(color = activeStyle.color or 0xFF000000.toInt())
         StrokeRenderer.drawPoints(c, livePoints.subList(from, n), opaque, livePaint)
+        sendLowLatency(from, n, opaque)
         liveDrawn = n
         liveLayerDirty = true
     }
@@ -1492,6 +1583,7 @@ class DrawingView(context: Context) : View(context) {
         val px = mapBuf[0]
         val py = mapBuf[1]
         if (!pageRect.contains(px, py)) return
+        if (selection == ToolSelection.STICKY) { placeSticky(px, py); return }
         val t = textAt(px, py)
         if (t != null) onTextTapped?.invoke(t.id) else onTextPlace?.invoke(px, py)
     }
@@ -1618,7 +1710,16 @@ class DrawingView(context: Context) : View(context) {
      */
     fun setPageId(id: Long?) {
         if (id != shownPageId) {
+            val hadPage = shownPageId != null
             shownPageId = id
+            if (!transitionActive && !awaitingPageSwap) transitionTarget = null
+            // Cada página nueva se muestra encajada ("ajustar"), igual que su miniatura al pasar
+            // de página; así no hay un reacomodo de tamaño al terminar. Con zoom de verdad se respeta.
+            if (hadPage && viewport.scale <= viewport.fitScale * 1.05f) {
+                viewport.fit()
+                rebuildCachesSoon()
+                reportSelectionRect()
+            }
             if (awaitingPageSwap) pageArrived = true
         }
         // Se espera a que la página nueva esté cargada (si no, se vería vacía un instante).
@@ -1626,14 +1727,109 @@ class DrawingView(context: Context) : View(context) {
         awaitingPageSwap = false
         pageArrived = false
         removeCallbacks(swipeTimeoutRunnable)
-        if ((if (swipeDir > 0) nextBmp else prevBmp) != null) {
-            // La miniatura ya está en su lugar: se cambia por la página real sin animación.
-            swipeOffset = 0f
-            invalidate()
-        } else {
-            swipeOffset = swipeDir * swipeExtent() * 0.25f
-            animateSwipe(to = 0f, duration = 150L)
+        // Se congela el último cuadro de la vuelta (la miniatura ya en su lugar) y, cuando la
+        // página real esté lista, se funde con ella: sin saltos ni reacomodos visibles.
+        swipeAnimator?.cancel()
+        captureTransition()
+        swipeOffset = 0f
+        invalidate()
+    }
+
+    // ------------------------------------------------------------------ transición entre páginas
+
+    private var transitionBmp: Bitmap? = null
+    private var transitionActive = false
+    private var transitionFade: ValueAnimator? = null
+    private var transitionAlpha = 255
+    private var transitionStart = 0L
+    private var transitionTarget: Long? = null
+    private val transitionPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    /**
+     * El editor la llama ANTES de pasarle la hoja, el tamaño y los trazos de otra página: se
+     * congela lo que se ve ahora y se muestra eso hasta que la página nueva esté completa
+     * (trazos cargados, cachés al día, fondo de PDF listo); luego se funde en 160 ms.
+     * Así no se ven los pasos intermedios (hoja vieja con trazos nuevos, página vacía, etc.).
+     */
+    fun beginPageChange(id: Long?) {
+        if (id == null || id == shownPageId || id == transitionTarget || shownPageId == null) return
+        transitionTarget = id
+        // También tras la vuelta de hoja: se congela su último cuadro AHORA, antes de que el
+        // lienzo reciba la hoja, el tamaño y los trazos de la página nueva.
+        captureTransition()
+    }
+
+    private fun captureTransition() {
+        if (width == 0 || height == 0) return
+        var b = transitionBmp
+        if (b == null || b.width != width || b.height != height) {
+            b?.recycle()
+            b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            transitionBmp = b
         }
+        val c = Canvas(b)
+        if (transitionActive && transitionFade == null) {
+            // Ya había un cuadro congelado (cambios seguidos): se conserva tal cual.
+        } else {
+            drawDesk(c)
+            drawFrame(c)
+        }
+        transitionFade?.cancel()
+        transitionFade = null
+        transitionAlpha = 255
+        transitionActive = true
+        transitionStart = android.os.SystemClock.uptimeMillis()
+        invalidate()
+    }
+
+    private fun pageReady() = !awaitingPageSwap && inputEnabled && !cachesDirty && (pdfRef == null || pdfFull?.ref == pdfRef)
+
+    /** Dibuja el cuadro congelado. Devuelve true si lo tapa todo (no hace falta dibujar debajo). */
+    private fun drawTransition(canvas: Canvas): Boolean {
+        val snap = transitionBmp
+        if (!transitionActive || snap == null || snap.isRecycled) return false
+        if (transitionFade == null) {
+            val waited = android.os.SystemClock.uptimeMillis() - transitionStart
+            if (pageReady() || waited > TRANSITION_TIMEOUT_MS) {
+                startTransitionFade()
+            } else {
+                canvas.drawBitmap(snap, 0f, 0f, null)
+                postInvalidateOnAnimation() // vuelve a mirar en el próximo cuadro
+                return true
+            }
+        }
+        drawFrame(canvas)
+        transitionPaint.alpha = transitionAlpha
+        canvas.drawBitmap(snap, 0f, 0f, transitionPaint)
+        return true
+    }
+
+    private fun startTransitionFade() {
+        transitionFade = ValueAnimator.ofInt(255, 0).apply {
+            duration = TRANSITION_FADE_MS
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener {
+                transitionAlpha = it.animatedValue as Int
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (transitionFade === animation) endTransition()
+                }
+            })
+            start()
+        }
+    }
+
+    /** Quita el cuadro congelado al instante (p. ej., si el lápiz toca la pantalla). */
+    private fun endTransition() {
+        if (!transitionActive) return
+        transitionActive = false
+        val f = transitionFade
+        transitionFade = null
+        f?.cancel()
+        transitionTarget = null
+        invalidate()
     }
 
     private var pageArrived = false
@@ -1798,10 +1994,24 @@ class DrawingView(context: Context) : View(context) {
         return true
     }
 
+    /** Miniatura de una página con la misma sombra y esquinas que la hoja real (sin saltos al cambiar). */
     private fun drawCurlBitmap(canvas: Canvas, bmp: Bitmap, r: RectF) {
+        val rr = PAGE_CORNER_DP * density
+        for ((l, paint) in pageShadowLayers) {
+            tmpRectF.set(r)
+            tmpRectF.inset(-l[2] * density, -l[2] * density)
+            tmpRectF.offset(0f, l[0] * density)
+            canvas.drawRoundRect(tmpRectF, rr, rr, paint)
+        }
+        canvas.save()
+        curlClip.reset()
+        curlClip.addRoundRect(r, rr, rr, Path.Direction.CW)
+        canvas.clipPath(curlClip)
         canvas.drawRect(r, pagePaint)
         canvas.drawBitmap(bmp, null, r, bitmapPaint)
+        canvas.restore()
     }
+    private val curlClip = Path()
 
     private fun Canvas.clipOutPathCompat(path: Path) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) clipOutPath(path)
@@ -1823,8 +2033,7 @@ class DrawingView(context: Context) : View(context) {
         val r = viewport.fitRectFor(size[0], size[1])
         val shift = swipeOffset + (if (toNext) 1 else -1) * swipeExtent()
         if (verticalPaging) r.offset(0f, shift) else r.offset(shift, 0f)
-        canvas.drawRect(r, pagePaint)
-        canvas.drawBitmap(bmp, null, r, bitmapPaint)
+        drawCurlBitmap(canvas, bmp, r)
     }
 
     private fun fingerIndices(ev: MotionEvent): List<Int> {
@@ -1846,7 +2055,7 @@ class DrawingView(context: Context) : View(context) {
         activeIsStylus = isStylus
         cursorX = Float.NaN
         magActive = magnifierOn && magRect.contains(ev.getX(idx), ev.getY(idx))
-        if (magActive && (selection == ToolSelection.SELECT || selection == ToolSelection.TEXT || selection == ToolSelection.LASER) && !wantsEraser(ev, idx)) {
+        if (magActive && (selection == ToolSelection.SELECT || selection == ToolSelection.TEXT || selection == ToolSelection.STICKY || selection == ToolSelection.LASER) && !wantsEraser(ev, idx)) {
             // En la franja solo se escribe, se trazan líneas/cintas o se borra.
             magActive = false
             activePointerId = NO_POINTER
@@ -1866,7 +2075,7 @@ class DrawingView(context: Context) : View(context) {
                 mode = Mode.LASER
                 addLaserPoint(ev.getX(idx), ev.getY(idx), true)
             }
-            selection == ToolSelection.TEXT -> {
+            selection == ToolSelection.TEXT || selection == ToolSelection.STICKY -> {
                 mode = Mode.TEXT_TAP
                 textTapX = ev.getX(idx)
                 textTapY = ev.getY(idx)
@@ -1904,6 +2113,7 @@ class DrawingView(context: Context) : View(context) {
     private fun finishActive() {
         removeCallbacks(holdRunnable)
         val wasInk = mode == Mode.INK
+        if (wasInk) endLowLatency(cancel = false)
         when (mode) {
             Mode.INK -> finishStroke()
             Mode.LINE -> finishLine()
@@ -1936,6 +2146,7 @@ class DrawingView(context: Context) : View(context) {
     private fun cancelActive() {
         removeCallbacks(holdRunnable)
         val wasInk = mode == Mode.INK
+        if (wasInk) endLowLatency(cancel = true)
         if (mode == Mode.ERASE) {
             lassoPoints.clear() // un lazo anulado no borra nada
             finishErase() // lo que el círculo ya borró se queda borrado (y se puede deshacer)
@@ -1958,6 +2169,7 @@ class DrawingView(context: Context) : View(context) {
     }
 
     private fun abortFingerGestures() {
+        endTransition() // el lápiz siempre ve la página real
         resetSwipe() // el lápiz siempre gana: la hoja vuelve a su lugar de inmediato
         // La palma pudo estar "arrastrando" la regla con dos contactos: se suelta para que el lápiz escriba.
         if (mode == Mode.RULER) endRulerDrag()
@@ -2082,6 +2294,7 @@ class DrawingView(context: Context) : View(context) {
                 ((a.coerceIn(0f, 1f) * 255).toInt() shl 24) or (activeStyle.color and 0x00FFFFFF)
             },
         )
+        endLowLatency(cancel = true) // el trazo a mano se reemplaza por la figura limpia
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         invalidate()
     }
@@ -2147,7 +2360,7 @@ class DrawingView(context: Context) : View(context) {
         for (e in elements) {
             // Las imágenes no se borran con el círculo (se perderían al borrar la tinta escrita
             // encima): se eliminan con el borrador de lazo o seleccionándolas.
-            if (e is ImageElement || e is LinkElement) continue
+            if (e is ImageElement || e is LinkElement || e is cl.catalina.cuaderno.ink.model.StickyNoteElement) continue
             if (Geometry.elementHitBySweptCircle(e, eraseLastX, eraseLastY, px, py, r)) {
                 hit += e
                 if (dirty == null) dirty = RectF(e.bounds) else dirty.union(e.bounds)
@@ -2631,6 +2844,9 @@ class DrawingView(context: Context) : View(context) {
         const val SWIPE_MIN_VELOCITY_DP_MS = 0.8f
         /** Cuánto se mueve la hoja (fracción del dedo) hacia donde no hay más páginas. */
         const val EDGE_RESISTANCE = 0.25f
+        /** Fundido al cambiar de página, y espera máxima a que la página nueva esté lista. */
+        const val TRANSITION_FADE_MS = 160L
+        const val TRANSITION_TIMEOUT_MS = 1600L
         /** Duración de la vuelta de hoja al soltar el dedo y al usar las flechas. */
         const val TURN_FINISH_MS = 300L
         const val TURN_ARROW_MS = 420L

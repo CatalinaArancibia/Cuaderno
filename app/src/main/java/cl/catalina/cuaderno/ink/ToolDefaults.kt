@@ -9,7 +9,7 @@ enum class EraserMode { CIRCLE, LASSO }
  * Qué está elegido en la barra. TEXT = tocar la página para escribir un texto con el teclado;
  * TAPE = cinta adhesiva para estudiar; LASER = puntero láser (no se guarda).
  */
-enum class ToolSelection { INK, LINE, ERASER, SELECT, TEXT, TAPE, LASER }
+enum class ToolSelection { INK, LINE, ERASER, SELECT, TEXT, TAPE, LASER, STICKY }
 
 /** Valores por defecto, rangos y paletas de cada herramienta. */
 object ToolDefaults {
@@ -90,7 +90,12 @@ object ToolDefaults {
 
     const val DEFAULT_NIB_ANGLE = 40f
     const val FAVORITE_SLOTS = 5
-    val defaultFavorites: List<Int> =
+    /** Favoritos de la repisa para las herramientas de tinta: negro y pasteles (celeste, rosado, verde, morado). */
+    val defaultFavorites: List<Int> get() =
+        listOf(inkPalette[0], pastelPalette[5], pastelPalette[0], pastelPalette[4], pastelPalette[7])
+
+    /** Favoritos por defecto de antes (negro, azul, rojo, verde, amarillo), para cambiarlos una vez. */
+    val oldDefaultFavorites: List<Int> get() =
         listOf(inkPalette[0], inkPalette[3], inkPalette[8], inkPalette[5], highlighterPalette[0])
 
     /** Opacidad con la que se dibuja el destacador. */
@@ -126,6 +131,10 @@ object ToolDefaults {
         0xFFA9BFF0, // azul pastel
         0xFFCDB5EA, // morado
     ).map { it.toInt() }
+
+    /** Post-it: ancho (pt) con que se crea. */
+    val stickySizeRange = 40f..240f
+    const val DEFAULT_STICKY_SIZE = 110f
 
     /** Opacidad por defecto del relleno de figuras. */
     const val DEFAULT_FILL_ALPHA = 0.3f

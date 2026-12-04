@@ -58,6 +58,7 @@ fun SettingsDialog(
     onFillChange: (Boolean) -> Unit,
     onFillAlphaChange: (Float) -> Unit,
     onTextFontChange: (String) -> Unit,
+    onLowLatencyChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     GlassDialog(
@@ -85,6 +86,11 @@ fun SettingsDialog(
                         "Permitir dibujar con el dedo",
                         "Para usar la app sin lápiz. Cuando el lápiz está cerca, los dedos se siguen ignorando.",
                         tools.allowFingerDrawing, onAllowFingerChange,
+                    )
+                    SettingSwitch(
+                        "Trazo de baja latencia (experimental)",
+                        "Dibuja el trazo del bolígrafo y la pluma directo en la pantalla (androidx.graphics). Desactívalo si ves parpadeos o para comparar.",
+                        tools.lowLatency, onLowLatencyChange,
                     )
                 }
                 SettingsCard("Figuras", Sym.shapes) {

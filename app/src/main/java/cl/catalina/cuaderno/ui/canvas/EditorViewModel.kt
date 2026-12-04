@@ -86,6 +86,8 @@ data class NotebookUiState(
     val notebook: NotebookEntity? = null,
     val pageCount: Int = 0,
     val pageIndex: Int = 0,
+    /** Id de la página actual (llega junto con su hoja, a veces antes que los trazos). */
+    val pageId: Long? = null,
     /** Hoja de la página actual (la propia o la del cuaderno por defecto). */
     val paper: PaperSpec = PaperSpec(),
     /** ¿La página actual tiene una hoja distinta a la del cuaderno? */
@@ -260,9 +262,9 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private fun showPage(requested: Int) {
         if (pages.isEmpty()) return
         val index = requested.coerceIn(0, pages.size - 1)
-        _notebook.update { it.copy(pageCount = pages.size, pageIndex = index) }
-        publishPaper()
         val page = pages[index]
+        _notebook.update { it.copy(pageCount = pages.size, pageIndex = index, pageId = page.id) }
+        publishPaper()
         if (page.id == currentPageId) return
         // Al dejar una página se pide actualizar el índice de búsqueda (en segundo plano).
         if (currentPageId != null) IndexWorker.schedule(getApplication())
@@ -974,6 +976,14 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         updateTools { it.copy(selection = ToolSelection.TAPE) }
     }
 
+    /** Post-it: tocar la página deja uno con la forma, el color y el tamaño elegidos. */
+    fun selectSticky() {
+        clearSelection()
+        updateTools { it.copy(selection = ToolSelection.STICKY) }
+    }
+
+    fun setStickyShape(shape: cl.catalina.cuaderno.ink.model.StickyShape) = updateTools { it.copy(stickyShape = shape) }
+
     fun selectLaser() {
         clearSelection()
         updateTools { it.copy(selection = ToolSelection.LASER) }
@@ -1027,6 +1037,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val it = if (slot >= 0) t.touchFavorite(slot) else t
         if (it.selection == ToolSelection.LINE) it.copy(line = it.line.copy(color = color))
         else if (it.selection == ToolSelection.TAPE) it.copy(tape = it.tape.copy(color = color))
+        else if (it.selection == ToolSelection.STICKY) it.copy(sticky = it.sticky.copy(color = color or 0xFF000000.toInt()))
         else {
             // La tinta conserva su opacidad al cambiar de color.
             val old = it.styleOf(it.currentTool).color
@@ -1065,6 +1076,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(line = it.line.copy(width = width.coerceIn(ToolDefaults.lineWidthRange)))
         } else if (it.selection == ToolSelection.TAPE) {
             it.copy(tape = it.tape.copy(width = width.coerceIn(ToolDefaults.tapeWidthRange)))
+        } else if (it.selection == ToolSelection.STICKY) {
+            it.copy(sticky = it.sticky.copy(width = width.coerceIn(ToolDefaults.stickySizeRange)))
         } else {
             val w = width.coerceIn(ToolDefaults.widthRange(it.currentTool))
             it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(width = w))
@@ -1083,6 +1096,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun setSmoothing(level: Int) = updateTools {
         it.copy(smoothing = level.coerceIn(0, ToolDefaults.MAX_SMOOTHING))
     }
+
+    fun setLowLatency(on: Boolean) = updateTools { it.copy(lowLatency = on) }
 
     fun setAllowFingerDrawing(allow: Boolean) {
         StylusInput.palmRejection.allowFingerDrawing = allow

@@ -107,6 +107,7 @@ enum class SecondaryTool(val label: String, val symbol: String) {
     LASSO("Lazo", Sym.lassoSelect),
     TEXT("Texto", Sym.textFields),
     TAPE("Cinta", Sym.rectangle),
+    STICKY("Post-it", Sym.stickyNote2),
     LASER("Láser", Sym.stylusLaserPointer),
     SHAPES("Figuras", Sym.shapeRecognition),
     LINE("Línea", Sym.shapeLine),
@@ -121,6 +122,7 @@ fun SecondaryTool.isOn(tools: ToolState, magOn: Boolean): Boolean = when (this) 
     SecondaryTool.LASSO -> tools.selection == ToolSelection.SELECT
     SecondaryTool.TEXT -> tools.selection == ToolSelection.TEXT
     SecondaryTool.TAPE -> tools.selection == ToolSelection.TAPE
+    SecondaryTool.STICKY -> tools.selection == ToolSelection.STICKY
     SecondaryTool.LASER -> tools.selection == ToolSelection.LASER
     SecondaryTool.SHAPES -> tools.shapesEnabled
     SecondaryTool.LINE -> tools.selection == ToolSelection.LINE
