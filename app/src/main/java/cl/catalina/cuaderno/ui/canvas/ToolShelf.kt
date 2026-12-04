@@ -100,7 +100,7 @@ object ShelfDims {
 }
 
 /** Qué panel de la repisa está abierto. */
-enum class ShelfPanel { NONE, OPTIONS, TOOLS, COLOR, SEARCH }
+enum class ShelfPanel { NONE, OPTIONS, TOOLS, COLOR, SEARCH, MORE }
 
 /** Herramientas secundarias: van en el panel "Herramientas"; las 2 más recientes, en la repisa. */
 enum class SecondaryTool(val label: String, val symbol: String) {
@@ -629,10 +629,23 @@ fun CustomColorPanel(initial: Int, regions: GlassRegions, onColor: (Int) -> Unit
     }
 }
 
-/** Menú ⋮ de la repisa (vidrio), con las acciones de página, cuaderno y ajustes. */
+/** Una acción del menú ⋮ (mosaico con ícono y nombre corto). */
+private class MoreAction(
+    val label: String,
+    val symbol: String,
+    val onClick: () -> Unit,
+    val enabled: Boolean = true,
+    val danger: Boolean = false,
+)
+
+/**
+ * Menú ⋮ de la repisa: panel de vidrio (como la grilla de Herramientas, con el desenfoque del
+ * lienzo detrás) con las acciones en mosaicos agrupados por sección, y abajo Ajustes y
+ * Diagnóstico como píldoras. Reemplaza a la lista larga del DropdownMenu de Material.
+ */
 @Composable
 fun EditorMoreMenu(
-    expanded: Boolean,
+    regions: GlassRegions,
     onDismiss: () -> Unit,
     pageCount: Int,
     canPaste: Boolean,
@@ -664,39 +677,107 @@ fun EditorMoreMenu(
 ) {
     val c = Cuaderno.colors
     fun act(f: () -> Unit): () -> Unit = { onDismiss(); f() }
-    @Composable
-    fun Divider() = Box(Modifier.padding(vertical = Spacing.xs).fillMaxWidth().height(Sizes.border).background(c.glassEdgeBottom))
-    cl.catalina.cuaderno.ui.theme.GlassMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Miniaturas de las páginas", act(onOpenPages), Sym.gridView)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Marcador…", act(onBookmark), Sym.bookmark)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Esquema del cuaderno", act(onOutline), Sym.toc)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Grabación de audio", act(onAudio), Sym.mic)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Extraer texto de la página", act(onOcrPage), Sym.documentScanner)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Stickers…", act(onStickers), Sym.emojiEmotions)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Nueva página desde plantilla…", act(onTemplates), Sym.noteAdd)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Guardar página como plantilla…", act(onSaveTemplate), Sym.widgets)
-        Divider()
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Agregar página después", act(onAddPage), Sym.add)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Duplicar página", act(onDuplicatePage), Sym.fileCopy)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Eliminar página", act(onDeletePage), Sym.delete, enabled = pageCount > 1, danger = true)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Mostrar / ocultar todas las cintas", act(onToggleTapes), Sym.rectangle)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Borrar contenido de la página", act(onClearPage), Sym.inkEraser)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Pegar", act(onPaste), Sym.contentCopy, enabled = canPaste)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Pegar imagen del portapapeles", act(onPasteImage), Sym.image)
-        if (onPaper != null) cl.catalina.cuaderno.ui.theme.GlassMenuItem("Tipo de hoja…", act(onPaper), Sym.texture)
-        Divider()
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Exportar página a PNG", act(onExportPng), Sym.image)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Exportar a PDF…", act(onExportPdf), Sym.pictureAsPdf)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem(
-            if (verticalPaging) "Pasar páginas hacia el lado" else "Pasar páginas hacia arriba", act(onToggleDirection), Sym.swipeVertical,
-        )
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem(
-            if (shelfLeft) "Repisa arriba" else "Repisa a la izquierda", act(onToggleShelfSide),
-            if (shelfLeft) Sym.topPanelOpen else Sym.leftPanelOpen,
-        )
-        Divider()
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Ajustar página a la pantalla", act(onFitPage), Sym.pinchZoomOut)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Ajustes", act(onOpenSettings), Sym.tune)
-        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Diagnóstico del lápiz", act(onOpenDiagnostics), Sym.stylus)
+    val sections = listOf(
+        "Página" to listOfNotNull(
+            MoreAction("Miniaturas", Sym.gridView, act(onOpenPages)),
+            MoreAction("Agregar", Sym.add, act(onAddPage)),
+            MoreAction("Duplicar", Sym.fileCopy, act(onDuplicatePage)),
+            onPaper?.let { MoreAction("Tipo de hoja", Sym.texture, act(it)) },
+            MoreAction("Marcador", Sym.bookmark, act(onBookmark)),
+            MoreAction("Cintas", Sym.rectangle, act(onToggleTapes)),
+            MoreAction("Vaciar", Sym.inkEraser, act(onClearPage)),
+            MoreAction("Eliminar", Sym.delete, act(onDeletePage), enabled = pageCount > 1, danger = true),
+        ),
+        "Insertar" to listOf(
+            MoreAction("Pegar", Sym.contentPaste, act(onPaste), enabled = canPaste),
+            MoreAction("Pegar imagen", Sym.image, act(onPasteImage)),
+            MoreAction("Stickers", Sym.emojiEmotions, act(onStickers)),
+            MoreAction("Desde plantilla", Sym.noteAdd, act(onTemplates)),
+        ),
+        "Cuaderno" to listOf(
+            MoreAction("Esquema", Sym.toc, act(onOutline)),
+            MoreAction("Audio", Sym.mic, act(onAudio)),
+            MoreAction("Extraer texto", Sym.documentScanner, act(onOcrPage)),
+            MoreAction("Guardar plantilla", Sym.widgets, act(onSaveTemplate)),
+            MoreAction("Exportar PNG", Sym.image, act(onExportPng)),
+            MoreAction("Exportar PDF", Sym.pictureAsPdf, act(onExportPdf)),
+        ),
+        "Vista" to listOf(
+            MoreAction("Ajustar página", Sym.pinchZoomOut, act(onFitPage)),
+            MoreAction(if (verticalPaging) "Pasar al lado" else "Pasar hacia arriba", Sym.swipeVertical, act(onToggleDirection)),
+            MoreAction(
+                if (shelfLeft) "Repisa arriba" else "Repisa a la izquierda",
+                if (shelfLeft) Sym.topPanelOpen else Sym.leftPanelOpen,
+                act(onToggleShelfSide),
+            ),
+        ),
+    )
+    Column(
+        Modifier
+            .width(MORE_PANEL_WIDTH)
+            .glassRegion(regions, "panel-mas", Radii.menu)
+            .glass(RoundedCornerShape(Radii.menu), elevation = Shadows.popover)
+            .verticalScroll(rememberScrollState())
+            .padding(Spacing.m),
+    ) {
+        sections.forEachIndexed { i, (title, actions) ->
+            if (i > 0) {
+                Box(Modifier.padding(vertical = Spacing.s).fillMaxWidth().height(Sizes.border).background(c.divider))
+            }
+            Text(
+                title.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = c.inkFaint,
+                modifier = Modifier.padding(start = Spacing.s, bottom = Spacing.xs),
+            )
+            for (row in actions.chunked(4)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    for (a in row) MoreTile(a)
+                }
+            }
+        }
+        Spacer(Modifier.height(Spacing.m))
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s), modifier = Modifier.fillMaxWidth()) {
+            GlassPillButton("Ajustes", act(onOpenSettings), Modifier.weight(1f), symbol = Sym.tune, elevation = Shadows.none)
+            GlassPillButton("Diagnóstico", act(onOpenDiagnostics), Modifier.weight(1f), symbol = Sym.stylus, elevation = Shadows.none)
+        }
     }
 }
+
+@Composable
+private fun MoreTile(a: MoreAction) {
+    val c = Cuaderno.colors
+    val tint = when {
+        !a.enabled -> c.inkFaint
+        a.danger -> c.danger
+        else -> c.ink
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(MORE_TILE_WIDTH)
+            .clip(RoundedCornerShape(Radii.small))
+            .clickable(enabled = a.enabled, role = Role.Button, onClick = a.onClick)
+            .padding(vertical = Spacing.s),
+    ) {
+        // Ícono en un círculo de vidrio suave, como los botones de la repisa.
+        Box(
+            Modifier
+                .size(Sizes.iconButton)
+                .background(if (a.danger && a.enabled) c.danger.copy(alpha = 0.10f) else c.glass, CircleShape)
+                .border(Sizes.border, c.glassEdgeTop, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { SymbolIcon(a.symbol, null, tint = tint, size = Sizes.icon) }
+        Spacer(Modifier.height(Spacing.xs))
+        Text(
+            a.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (a.enabled) (if (a.danger) c.danger else c.inkMuted) else c.inkFaint,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+        )
+    }
+}
+
+private val MORE_TILE_WIDTH = 76.dp
+private val MORE_PANEL_WIDTH = 76.dp * 4 + 4.dp * 3 + 16.dp * 2

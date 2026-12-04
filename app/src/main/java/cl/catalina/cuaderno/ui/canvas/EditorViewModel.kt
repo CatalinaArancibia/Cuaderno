@@ -182,6 +182,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         StylusInput.palmRejection.allowFingerDrawing = _tools.value.allowFingerDrawing
+        StylusInput.palmRejection.hoverBlocksFingers = _tools.value.hoverBlocksFingers
     }
 
     // ------------------------------------------------------------------ cuaderno y páginas
@@ -808,7 +809,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun addElement(element: PageElement) {
         val h = currentHistory() ?: return
         commit(h, h.current + element)
-        if (_tools.value.beautify && element is Stroke && TextConversion.convertible(element)) {
+        if (element is Stroke && _tools.value.beautifyOn(element.style.tool) && TextConversion.convertible(element)) {
             beautifyPending += element.id
             scheduleBeautify()
         }
@@ -1244,12 +1245,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         commit(h, h.current.filterNot { it.id in strokeIds } + texts)
     }
 
-    /** Activa o desactiva "Embellecer al escribir" (al activarlo, se asegura de tener el modelo). */
+    /**
+     * Activa o desactiva "Embellecer al escribir" para la herramienta de tinta actual (cada lápiz
+     * lo recuerda). Al activarlo se asegura de tener el modelo.
+     */
     fun setBeautify(on: Boolean) {
+        val tool = _tools.value.currentTool
         if (!on) {
             cancelBeautify()
-            updateTools { it.copy(beautify = false) }
-        } else withModel { updateTools { it.copy(beautify = true) } }
+            updateTools { it.withBeautify(tool, false) }
+        } else withModel { updateTools { it.withBeautify(tool, true) } }
+    }
+
+    /** Fuente con que embellece la herramienta de tinta actual. */
+    fun setBeautifyFont(font: String) {
+        val tool = _tools.value.currentTool
+        updateTools { it.withBeautifyFont(tool, font) }
+    }
+
+    /** En el diagnóstico de rechazo de palma: ¿el lápiz en hover deja los dedos en espera? */
+    fun setHoverBlocksFingers(on: Boolean) {
+        StylusInput.palmRejection.hoverBlocksFingers = on
+        updateTools { it.copy(hoverBlocksFingers = on) }
     }
 
     /** El lápiz volvió a tocar la hoja: se posterga la conversión automática. */
@@ -1286,7 +1303,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         beautifyPending.clear()
         val strokes = h.current.filter { it.id in ids }.filterIsInstance<Stroke>()
         if (strokes.isEmpty()) return
-        val font = _tools.value.textFont
+        val tools = _tools.value
         val lines = TextConversion.lines(strokes)
         val candidates = recognizeLines(lines)
         if (currentPageId != pageId) return // se cambió de página mientras reconocía
@@ -1299,6 +1316,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         for ((l, c) in lines.zip(candidates)) {
             val best = c.firstOrNull()?.trim().orEmpty()
             if (best.isEmpty()) continue
+            // Cada línea usa la fuente de la herramienta con que se escribió.
+            val font = tools.beautifyFontOf(l.strokes.first().style.tool)
             texts += TextConversion.textFor(l, best, font)
             l.strokes.mapTo(converted) { it.id }
         }

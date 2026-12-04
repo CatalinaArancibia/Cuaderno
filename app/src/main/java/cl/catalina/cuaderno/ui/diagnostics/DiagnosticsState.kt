@@ -62,6 +62,12 @@ class DiagnosticsState {
     private var rateCount = 0
     private var lastButtonState = 0
     private var lastAction = -1
+    /** Para medir el cambio dedo ↔ lápiz: tipo y hora del último evento de cada clase. */
+    private var lastKindIsStylus: Boolean? = null
+    private var lastKindTime = 0L
+    /** Texto del último cambio medido (ej. "dedo → lápiz: 1840 ms"). */
+    var lastSwitch by mutableStateOf<String?>(null)
+        private set
 
     fun clearTrail() { trail = emptyList() }
 
@@ -129,6 +135,22 @@ class DiagnosticsState {
     }
 
     private fun updateLog(ev: MotionEvent, action: Int) {
+        // Cambio de dedo a lápiz o al revés: cuánto pasó desde el último evento del otro tipo.
+        // Si el lápiz se apoyó enseguida pero el número es grande, el retraso viene del
+        // controlador táctil (antes de llegar a la app).
+        val isStylus = (0 until ev.pointerCount).any {
+            val t = ev.getToolType(it)
+            t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER
+        }
+        val prevKind = lastKindIsStylus
+        if (prevKind != null && prevKind != isStylus) {
+            val gap = ev.eventTime - lastKindTime
+            val text = (if (isStylus) "dedo → lápiz" else "lápiz → dedo") + ": $gap ms (${actionName(action)})"
+            lastSwitch = text
+            log = (listOf("  ── cambio $text") + log).take(MAX_LOG)
+        }
+        lastKindIsStylus = isStylus
+        lastKindTime = ev.eventTime
         val buttonsChanged = ev.buttonState != lastButtonState
         lastButtonState = ev.buttonState
         // Los MOVE inundarían el registro: solo se anotan si cambian los botones.

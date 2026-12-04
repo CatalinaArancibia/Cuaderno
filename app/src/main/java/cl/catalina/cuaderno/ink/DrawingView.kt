@@ -586,12 +586,47 @@ class DrawingView(context: Context) : View(context) {
      */
     private val palmIds = HashSet<Int>()
 
-    private fun markPalms(ev: MotionEvent, blocked: Boolean) {
+    /**
+     * Contactos que aparecieron con el lápiz solo en hover (sin tocar): están "en espera" y se
+     * liberan como dedos en cuanto el lápiz se aleja, en vez de quedar muertos hasta levantarlos
+     * (eso se sentía como una demora al pasar del lápiz al dedo). Si el lápiz llega a tocar
+     * mientras siguen en pantalla, pasan a ser palma definitiva.
+     */
+    private val pendingPalmIds = HashSet<Int>()
+
+    /** Devuelve true si algún contacto en espera se liberó como dedo en este evento. */
+    private fun markPalms(ev: MotionEvent, blocked: Boolean, hardBlocked: Boolean): Boolean {
         val a = ev.actionMasked
-        if (a == MotionEvent.ACTION_DOWN) palmIds.clear()
+        if (a == MotionEvent.ACTION_DOWN) { palmIds.clear(); pendingPalmIds.clear() }
+        var released = false
         for (i in 0 until ev.pointerCount) {
             if (PalmRejection.isStylusTool(ev.getToolType(i))) continue
-            if (blocked || isPalmSized(ev, i)) palmIds += ev.getPointerId(i)
+            val id = ev.getPointerId(i)
+            if (a == MotionEvent.ACTION_POINTER_UP && i == ev.actionIndex) continue
+            when {
+                hardBlocked || isPalmSized(ev, i) -> { palmIds += id; pendingPalmIds -= id }
+                blocked -> if (id !in palmIds) { palmIds += id; pendingPalmIds += id }
+                id in pendingPalmIds -> { palmIds -= id; pendingPalmIds -= id; released = true }
+            }
+        }
+        return released
+    }
+
+    /** Dedos que acaban de liberarse (el lápiz se alejó): empiezan su gesto desde aquí. */
+    private fun startReleasedFingers(ev: MotionEvent) {
+        if (mode != Mode.NONE || swipeId != NO_POINTER || pinchCandidate) return
+        val fingers = fingerIndices(ev)
+        val palm = StylusInput.palmRejection
+        when {
+            fingers.size >= 2 -> {
+                pinchCandidate = true
+                pinchDownTime = ev.eventTime
+                pinchId1 = ev.getPointerId(fingers[0])
+                pinchId2 = ev.getPointerId(fingers[1])
+                pinchStartCx = centroidX(ev); pinchStartCy = centroidY(ev); pinchStartSpan = span(ev)
+                pinchPrevCx = pinchStartCx; pinchPrevCy = pinchStartCy; pinchPrevSpan = pinchStartSpan
+            }
+            fingers.size == 1 && ev.pointerCount == 1 && !palm.allowFingerDrawing -> startSwipe(ev, fingers[0])
         }
     }
 
@@ -1383,7 +1418,7 @@ class DrawingView(context: Context) : View(context) {
         if (!inputEnabled && mode == Mode.NONE) return true
         val palm = StylusInput.palmRejection
         val blocked = palm.fingersBlocked(ev.eventTime)
-        markPalms(ev, blocked)
+        val released = markPalms(ev, blocked, palm.contactBlocked(ev.eventTime))
         tapDetector.onTouchEvent(ev, blocked)
         // Un contacto que pasó a ser palma deja de contar para los gestos que ya empezó.
         if (swipeId != NO_POINTER && isPalm(swipeId)) cancelSwipe()
@@ -1463,6 +1498,7 @@ class DrawingView(context: Context) : View(context) {
                 Mode.RULER -> if (blocked) endRulerDrag() else updateRulerDrag(ev)
                 Mode.TRANSFORM -> if (blocked) endTransform() else updatePinch(ev)
                 Mode.NONE -> {
+                    if (released) startReleasedFingers(ev)
                     trackFingerTap(ev, blocked)
                     when {
                         pinchCandidate -> if (blocked) pinchCandidate = false else maybeStartTransform(ev)
@@ -1507,8 +1543,10 @@ class DrawingView(context: Context) : View(context) {
                     }
                 }
                 palmIds.remove(id)
+                pendingPalmIds.remove(id)
                 if (ev.actionMasked == MotionEvent.ACTION_UP) {
                     palmIds.clear()
+                    pendingPalmIds.clear()
                     if (mode == Mode.TRANSFORM) endTransform()
                     pinchCandidate = false
                     cursorX = Float.NaN // si el lápiz sigue en hover, el listener lo vuelve a mostrar
@@ -1519,6 +1557,7 @@ class DrawingView(context: Context) : View(context) {
             MotionEvent.ACTION_CANCEL -> {
                 fingerTapId = NO_POINTER
                 palmIds.clear()
+                pendingPalmIds.clear()
                 if (mode == Mode.RULER) endRulerDrag()
                 cancelSwipe()
                 // Si el sistema anula el gesto mientras el lápiz escribe, lo ya escrito se conserva.

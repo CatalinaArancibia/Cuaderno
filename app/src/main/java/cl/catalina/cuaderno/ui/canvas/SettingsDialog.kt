@@ -59,6 +59,7 @@ fun SettingsDialog(
     onFillAlphaChange: (Float) -> Unit,
     onTextFontChange: (String) -> Unit,
     onLowLatencyChange: (Boolean) -> Unit,
+    onHoverBlocksChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     GlassDialog(
@@ -88,6 +89,11 @@ fun SettingsDialog(
                         tools.allowFingerDrawing, onAllowFingerChange,
                     )
                     SettingSwitch(
+                        "Bloquear dedos con el lápiz cerca",
+                        "Con el lápiz en el aire sobre la pantalla (hover), los dedos esperan. Desactívalo si el dedo tarda en responder después de usar el lápiz: la palma se sigue ignorando mientras el lápiz toca y medio segundo después.",
+                        tools.hoverBlocksFingers, onHoverBlocksChange,
+                    )
+                    SettingSwitch(
                         "Trazo de baja latencia (experimental)",
                         "Dibuja el trazo del bolígrafo y la pluma directo en la pantalla (androidx.graphics). Desactívalo si ves parpadeos o para comparar.",
                         tools.lowLatency, onLowLatencyChange,
@@ -115,7 +121,7 @@ fun SettingsDialog(
                     }
                 }
                 SettingsCard("Fuente de la escritura convertida", Sym.autoFixHigh) {
-                    Hint("La usan \"Embellecer al escribir\" y, de partida, \"Convertir a texto\" y los textos nuevos. En cada texto se puede cambiar después.")
+                    Hint("La usan, de partida, \"Convertir a texto\" y los textos nuevos, y \"Embellecer al escribir\" en las herramientas que no tienen fuente propia (cada lápiz la elige en su panel). En cada texto se puede cambiar después.")
                     Text(
                         "Así se verá tu letra",
                         fontFamily = fontFamilyOf(tools.textFont),
@@ -164,7 +170,7 @@ private fun SettingSwitch(title: String, hint: String, checked: Boolean, onChang
             Hint(hint)
         }
         Spacer(Modifier.width(Spacing.m))
-        Switch(checked = checked, onCheckedChange = onChange)
+        cl.catalina.cuaderno.ui.theme.GlassSwitch(checked, onChange)
     }
 }
 

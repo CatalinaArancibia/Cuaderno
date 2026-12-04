@@ -210,6 +210,7 @@ private fun InfoPanel(state: DiagnosticsState, log: InputLogView, modifier: Modi
             Spacer(Modifier.height(8.dp))
             Section("Rechazo de palma")
             Text(snap.palmStatus, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            state.lastSwitch?.let { Text("Último cambio $it", style = mono) }
             Spacer(Modifier.height(8.dp))
             Section("Punteros (${snap.pointers.size})")
             for (p in snap.pointers) {

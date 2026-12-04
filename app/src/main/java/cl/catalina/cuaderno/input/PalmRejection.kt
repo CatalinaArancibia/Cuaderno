@@ -32,10 +32,19 @@ class PalmRejection {
     @Volatile
     var allowFingerDrawing = false
 
+    /**
+     * Si es false, el lápiz en hover NO bloquea los dedos: solo el lápiz tocando y los
+     * [FINGER_GRACE_MS] siguientes (Ajustes → "Bloquear dedos con el lápiz cerca").
+     */
+    @Volatile
+    var hoverBlocksFingers = true
+
     private var hovering = false
     private var lastHoverEventTime = 0L
     private val stylusPointersDown = HashSet<Int>()
     private var lastStylusActivity = Long.MIN_VALUE / 2
+    /** Último evento del lápiz TOCANDO la pantalla (sin contar el hover). */
+    private var lastStylusContact = Long.MIN_VALUE / 2
 
     val stylusDown: Boolean get() = stylusPointersDown.isNotEmpty()
 
@@ -63,19 +72,20 @@ class PalmRejection {
                     stylusPointersDown += ev.getPointerId(i)
                     hovering = false
                     lastStylusActivity = t
+                    lastStylusContact = t
                 }
             }
 
-            MotionEvent.ACTION_MOVE -> if (stylusDown) lastStylusActivity = t
+            MotionEvent.ACTION_MOVE -> if (stylusDown) { lastStylusActivity = t; lastStylusContact = t }
 
             MotionEvent.ACTION_POINTER_UP -> {
                 val i = ev.actionIndex
-                if (stylusPointersDown.remove(ev.getPointerId(i))) lastStylusActivity = t
+                if (stylusPointersDown.remove(ev.getPointerId(i))) { lastStylusActivity = t; lastStylusContact = t }
             }
 
             // UP = se levantó el último puntero; CANCEL = el sistema anuló el gesto.
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (stylusDown || isStylusTool(ev.getToolType(ev.actionIndex))) lastStylusActivity = t
+                if (stylusDown || isStylusTool(ev.getToolType(ev.actionIndex))) { lastStylusActivity = t; lastStylusContact = t }
                 stylusPointersDown.clear()
             }
         }
@@ -83,13 +93,24 @@ class PalmRejection {
 
     /** ¿Hay que ignorar los dedos en este instante? */
     fun fingersBlocked(eventTime: Long): Boolean =
-        stylusDown || isHovering(eventTime) || eventTime - lastStylusActivity < FINGER_GRACE_MS
+        contactBlocked(eventTime) ||
+            (hoverBlocksFingers && (isHovering(eventTime) || eventTime - lastStylusActivity < FINGER_GRACE_MS))
+
+    /**
+     * Bloqueo "fuerte": el lápiz toca la pantalla o se levantó hace menos de [FINGER_GRACE_MS].
+     * Un contacto de dedo que aparece en ese momento es la palma durante toda su vida; uno que
+     * aparece solo con el lápiz en hover se libera en cuanto el lápiz se aleja (ver DrawingView).
+     */
+    fun contactBlocked(eventTime: Long): Boolean =
+        stylusDown || eventTime - lastStylusContact < FINGER_GRACE_MS
 
     /** Texto para la pantalla de diagnóstico. */
     fun describe(eventTime: Long): String = when {
         stylusDown -> "Lápiz tocando → dedos ignorados"
-        isHovering(eventTime) -> "Lápiz en hover → dedos ignorados"
-        eventTime - lastStylusActivity < FINGER_GRACE_MS -> "Lápiz recién levantado (< 500 ms) → dedos ignorados"
+        eventTime - lastStylusContact < FINGER_GRACE_MS -> "Lápiz recién levantado (< 500 ms) → dedos ignorados"
+        hoverBlocksFingers && isHovering(eventTime) -> "Lápiz en hover → dedos en espera"
+        hoverBlocksFingers && eventTime - lastStylusActivity < FINGER_GRACE_MS -> "Lápiz recién alejado (< 500 ms) → dedos en espera"
+        isHovering(eventTime) -> "Lápiz en hover (no bloquea los dedos)"
         allowFingerDrawing -> "Sin lápiz cerca → el dedo puede dibujar (opción activada)"
         else -> "Sin lápiz cerca → el dedo no dibuja (solo gestos)"
     }

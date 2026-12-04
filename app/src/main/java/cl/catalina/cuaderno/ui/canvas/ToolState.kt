@@ -40,10 +40,12 @@ data class ToolState(
     val lineStyle: LineStyle,
     /** Figuras perfectas al mantener el lápiz quieto. */
     val shapesEnabled: Boolean,
-    /** Fuente para convertir escritura a texto (clave de FontCatalog). */
+    /** Fuente general: valor inicial de "Convertir a texto" y de los textos nuevos (clave de FontCatalog). */
     val textFont: String,
-    /** Modo "Embellecer al escribir". */
-    val beautify: Boolean,
+    /** "Embellecer al escribir" POR HERRAMIENTA de tinta (cada lápiz recuerda si lo usa). */
+    val beautifyByTool: Map<InkTool, Boolean> = emptyMap(),
+    /** Fuente con que embellece cada herramienta (si no tiene, usa [textFont]). */
+    val beautifyFontByTool: Map<InkTool, String> = emptyMap(),
     /** Cinta adhesiva (color y alto de la tira). */
     val tape: ToolStyle = ToolStyle(ToolDefaults.tapePalette[0], ToolDefaults.DEFAULT_TAPE_WIDTH),
     /** Relleno de las figuras perfectas cerradas, y su opacidad. */
@@ -54,7 +56,21 @@ data class ToolState(
     val stickyShape: StickyShape = StickyShape.SQUARE,
     /** Trazo de baja latencia con androidx.graphics (experimental). */
     val lowLatency: Boolean = true,
+    /** El lápiz en hover deja los dedos en espera (rechazo de palma más estricto). */
+    val hoverBlocksFingers: Boolean = true,
 ) {
+    /** ¿Embellece la herramienta [tool]? */
+    fun beautifyOn(tool: InkTool): Boolean = beautifyByTool[tool] == true
+
+    /** Fuente con que embellece la herramienta [tool]. */
+    fun beautifyFontOf(tool: InkTool): String = beautifyFontByTool[tool] ?: textFont
+
+    /** "Embellecer al escribir" de la herramienta de tinta actual (lo que muestra la repisa). */
+    val beautify: Boolean get() = beautifyOn(currentTool)
+
+    fun withBeautify(tool: InkTool, on: Boolean) = copy(beautifyByTool = beautifyByTool + (tool to on))
+    fun withBeautifyFont(tool: InkTool, font: String) = copy(beautifyFontByTool = beautifyFontByTool + (tool to font))
+
     val eraserSelected: Boolean get() = selection == ToolSelection.ERASER
 
     fun styleOf(tool: InkTool): ToolStyle = styles.getValue(tool)
@@ -180,8 +196,10 @@ class ToolPreferences(context: Context) {
             lineStyle = enumPref("line.style", LineStyle.SOLID),
             shapesEnabled = prefs.getBoolean("shapesEnabled", true),
             textFont = FontCatalog.byKey(prefs.getString("textFont", null) ?: FontCatalog.DEFAULT_KEY).key,
-            // El modo embellecer siempre empieza apagado (necesita el modelo y se activa a propósito).
-            beautify = false,
+            beautifyByTool = InkTool.entries.associateWith { prefs.getBoolean("beautify.${it.name}", false) },
+            beautifyFontByTool = InkTool.entries.mapNotNull { t ->
+                prefs.getString("beautifyFont.${t.name}", null)?.let { t to FontCatalog.byKey(it).key }
+            }.toMap(),
             tape = ToolStyle(
                 color = prefs.getInt("tape.color", ToolDefaults.tapePalette[0]),
                 width = prefs.getFloat("tape.width", ToolDefaults.DEFAULT_TAPE_WIDTH).coerceIn(ToolDefaults.tapeWidthRange),
@@ -194,6 +212,7 @@ class ToolPreferences(context: Context) {
             ),
             stickyShape = enumPref("sticky.shape", StickyShape.SQUARE),
             lowLatency = prefs.getBoolean("lowLatency", true),
+            hoverBlocksFingers = prefs.getBoolean("hoverBlocksFingers", true),
         )
         if (pastelUpgrade) {
             save(state) // guarda los favoritos ya cambiados
@@ -227,6 +246,9 @@ class ToolPreferences(context: Context) {
             putString("line.style", state.lineStyle.name)
             putBoolean("shapesEnabled", state.shapesEnabled)
             putString("textFont", state.textFont)
+            for ((tool, on) in state.beautifyByTool) putBoolean("beautify.${tool.name}", on)
+            for ((tool, font) in state.beautifyFontByTool) putString("beautifyFont.${tool.name}", font)
+            putBoolean("hoverBlocksFingers", state.hoverBlocksFingers)
             putInt("tape.color", state.tape.color)
             putFloat("tape.width", state.tape.width)
             putBoolean("shapeFill", state.shapeFill)

@@ -369,7 +369,6 @@ fun EditorScreen(
                 modifier = Modifier.align(shelfAlign).windowInsetsPadding(WindowInsets.safeDrawing),
             )
         } else {
-            var menuOpen by remember { mutableStateOf(false) }
             ToolShelf(
                 tools = tools,
                 vertical = shelfLeft,
@@ -405,49 +404,11 @@ fun EditorScreen(
                 onHide = { panel = ShelfPanel.NONE; barsHidden = true },
                 onAnchor = onAnchor,
                 moreMenu = {
-                    Box {
-                        GlassIconButton(Sym.moreVert, "Más opciones", { menuOpen = true })
-                        EditorMoreMenu(
-                            expanded = menuOpen,
-                            onDismiss = { menuOpen = false },
-                            pageCount = nb.pageCount,
-                            canPaste = clipboard.isNotEmpty(),
-                            verticalPaging = nb.notebook?.pageDirection == "VERTICAL",
-                            shelfLeft = shelfLeft,
-                            onToggleShelfSide = {
-                                panel = ShelfPanel.NONE
-                                shelfLeft = !shelfLeft
-                                shelfPrefs.edit().putBoolean("repisaIzquierda", shelfLeft).apply()
-                            },
-                            onOpenPages = { showPages = true },
-                            onBookmark = { showBookmark = true },
-                            onOutline = { showOutline = true },
-                            onAudio = { showAudio = true },
-                            onOcrPage = vm::ocrPage,
-                            onStickers = { showStickers = true },
-                            onTemplates = { showTemplates = true },
-                            onSaveTemplate = { nameFor = "plantilla" },
-                            onAddPage = vm::addPageAfterCurrent,
-                            onDuplicatePage = vm::duplicateCurrentPage,
-                            onDeletePage = { confirmDeletePage = true },
-                            onToggleTapes = vm::toggleAllTapes,
-                            onClearPage = { vm.clearPage() },
-                            onPaste = vm::paste,
-                            onPasteImage = {
-                                val uri = clipboardImage(context)
-                                if (uri == null) vm.showMessage("El portapapeles no tiene una imagen")
-                                else view.visiblePageCenter().let { c -> vm.insertImage(uri, c[0], c[1]) }
-                            },
-                            // En una página de PDF el fondo es el PDF: no hay tipo de hoja que elegir.
-                            onPaper = if (nb.pdf == null) ({ showPaper = true }) else null,
-                            onExportPng = vm::exportPagePng,
-                            onExportPdf = { showExportPdf = true },
-                            onToggleDirection = { vm.setVerticalPaging(nb.notebook?.pageDirection != "VERTICAL") },
-                            onFitPage = { view.resetZoom() },
-                            onOpenSettings = { showSettings = true },
-                            onOpenDiagnostics = onOpenDiagnostics,
-                        )
-                    }
+                    GlassIconButton(
+                        Sym.moreVert, "Más opciones", { togglePanel(ShelfPanel.MORE) },
+                        selected = panel == ShelfPanel.MORE,
+                        modifier = Modifier.onGloballyPositioned { onAnchor("more", it.boundsInRoot()) },
+                    )
                 },
                 modifier = Modifier
                     .align(shelfAlign)
@@ -468,6 +429,48 @@ fun EditorScreen(
                     panel = ShelfPanel.NONE
                     useSecondary(s)
                 }
+            }
+            ShelfPanel.MORE -> AnchoredPanel(anchors["more"], shelfRect, shelfLeft, Modifier.fillMaxSize()) {
+                EditorMoreMenu(
+                    regions = glassRegions,
+                    onDismiss = { panel = ShelfPanel.NONE },
+                    pageCount = nb.pageCount,
+                    canPaste = clipboard.isNotEmpty(),
+                    verticalPaging = nb.notebook?.pageDirection == "VERTICAL",
+                    shelfLeft = shelfLeft,
+                    onToggleShelfSide = {
+                        panel = ShelfPanel.NONE
+                        shelfLeft = !shelfLeft
+                        shelfPrefs.edit().putBoolean("repisaIzquierda", shelfLeft).apply()
+                    },
+                    onOpenPages = { showPages = true },
+                    onBookmark = { showBookmark = true },
+                    onOutline = { showOutline = true },
+                    onAudio = { showAudio = true },
+                    onOcrPage = vm::ocrPage,
+                    onStickers = { showStickers = true },
+                    onTemplates = { showTemplates = true },
+                    onSaveTemplate = { nameFor = "plantilla" },
+                    onAddPage = vm::addPageAfterCurrent,
+                    onDuplicatePage = vm::duplicateCurrentPage,
+                    onDeletePage = { confirmDeletePage = true },
+                    onToggleTapes = vm::toggleAllTapes,
+                    onClearPage = { vm.clearPage() },
+                    onPaste = vm::paste,
+                    onPasteImage = {
+                        val uri = clipboardImage(context)
+                        if (uri == null) vm.showMessage("El portapapeles no tiene una imagen")
+                        else view.visiblePageCenter().let { c -> vm.insertImage(uri, c[0], c[1]) }
+                    },
+                    // En una página de PDF el fondo es el PDF: no hay tipo de hoja que elegir.
+                    onPaper = if (nb.pdf == null) ({ showPaper = true }) else null,
+                    onExportPng = vm::exportPagePng,
+                    onExportPdf = { showExportPdf = true },
+                    onToggleDirection = { vm.setVerticalPaging(nb.notebook?.pageDirection != "VERTICAL") },
+                    onFitPage = { view.resetZoom() },
+                    onOpenSettings = { showSettings = true },
+                    onOpenDiagnostics = onOpenDiagnostics,
+                )
             }
             ShelfPanel.COLOR -> AnchoredPanel(anchors["colors"], shelfRect, shelfLeft, Modifier.fillMaxSize()) {
                 CustomColorPanel(tools.activeStyle.color, glassRegions, onColor = vm::setColor)
@@ -529,6 +532,8 @@ fun EditorScreen(
                         onNibAngleChange = vm::setNibAngle,
                         onOpacityChange = vm::setOpacity,
                         onAddFavorite = vm::addFavorite,
+                        onBeautifyChange = vm::setBeautify,
+                        onBeautifyFontChange = vm::setBeautifyFont,
                     )
                     else -> LaunchedEffect(Unit) { panel = ShelfPanel.NONE }
                 }
@@ -632,6 +637,7 @@ fun EditorScreen(
             onFillAlphaChange = vm::setShapeFillAlpha,
             onTextFontChange = vm::setTextFont,
             onLowLatencyChange = vm::setLowLatency,
+            onHoverBlocksChange = vm::setHoverBlocksFingers,
             onDismiss = { showSettings = false },
         )
     }

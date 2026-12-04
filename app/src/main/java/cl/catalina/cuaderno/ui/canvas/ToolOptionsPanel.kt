@@ -49,6 +49,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import cl.catalina.cuaderno.ink.ToolDefaults
+import cl.catalina.cuaderno.ink.FontCatalog
+import cl.catalina.cuaderno.ui.theme.GlassSwitch
+import androidx.compose.ui.unit.sp
 import cl.catalina.cuaderno.ink.model.InkTool
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -63,6 +66,8 @@ fun ToolOptionsPanel(
     onNibAngleChange: (Float) -> Unit,
     onOpacityChange: (Float) -> Unit,
     onAddFavorite: () -> Unit,
+    onBeautifyChange: (Boolean) -> Unit,
+    onBeautifyFontChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tool = tools.currentTool
@@ -81,11 +86,74 @@ fun ToolOptionsPanel(
         opacity = if (tool == InkTool.HIGHLIGHTER) null else tools.opacity,
         onOpacityChange = onOpacityChange,
         modifier = modifier,
+        footer = {
+            BeautifySection(
+                on = tools.beautifyOn(tool),
+                font = tools.beautifyFontOf(tool),
+                onChange = onBeautifyChange,
+                onFontChange = onBeautifyFontChange,
+            )
+        },
     ) {
         if (tool == InkTool.FOUNTAIN) {
             ValueRow("Ángulo de la punta", "${tools.nibAngleDeg.roundToInt()}°")
             GlassSlider(tools.nibAngleDeg, onNibAngleChange, 0f..180f, contentDescription = "Ángulo de la punta")
             Spacer(Modifier.height(Spacing.s))
+        }
+    }
+}
+
+/**
+ * "Embellecer al escribir" de ESTA herramienta: interruptor y, si está activo, una fila
+ * deslizable de fuentes (cada una escrita con su letra; las favoritas primero). Cada lápiz
+ * recuerda lo suyo.
+ */
+@Composable
+private fun BeautifySection(on: Boolean, font: String, onChange: (Boolean) -> Unit, onFontChange: (String) -> Unit) {
+    val c = Cuaderno.colors
+    Spacer(Modifier.height(Spacing.s))
+    Box(Modifier.fillMaxWidth().height(Sizes.border).background(c.divider))
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = Spacing.xs)) {
+        SymbolIcon(Sym.autoFixHigh, null, size = Sizes.iconSmall, tint = if (on) c.accent else c.inkMuted)
+        Spacer(Modifier.width(Spacing.s))
+        Column(Modifier.weight(1f)) {
+            Text("Embellecer al escribir", style = MaterialTheme.typography.labelLarge, color = c.ink)
+            Text(
+                if (on) "Convierte tu letra 1,5 s después de escribir" else "Solo para esta herramienta",
+                style = MaterialTheme.typography.labelSmall,
+                color = c.inkMuted,
+            )
+        }
+        GlassSwitch(on, onChange)
+    }
+    androidx.compose.animation.AnimatedVisibility(on) {
+        val favorites = FontCatalog.favorites
+        val fonts = remember(favorites) { FontCatalog.fonts.sortedBy { if (it.key in favorites) 0 else 1 } }
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState(
+            initialFirstVisibleItemIndex = fonts.indexOfFirst { it.key == font }.coerceAtLeast(0),
+        )
+        androidx.compose.foundation.lazy.LazyRow(
+            state = listState,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+            modifier = Modifier.fillMaxWidth().padding(top = Spacing.xs),
+        ) {
+            items(fonts.size, key = { fonts[it].key }) { i ->
+                val f = fonts[i]
+                val selected = f.key == font
+                val shape = RoundedCornerShape(Radii.small)
+                Box(
+                    Modifier
+                        .height(Sizes.touch)
+                        .clip(shape)
+                        .background(if (selected) c.accentSoft else c.glass)
+                        .border(Sizes.border, if (selected) c.accent else c.divider, shape)
+                        .clickable(role = Role.RadioButton, onClickLabel = "Embellecer con ${f.displayName}") { onFontChange(f.key) }
+                        .padding(horizontal = Spacing.m),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(f.displayName, fontFamily = fontFamilyOf(f.key), fontSize = 18.sp, color = c.ink, maxLines = 1)
+                }
+            }
         }
     }
 }
@@ -120,6 +188,7 @@ fun StyleOptionsPanel(
     onAddFavorite: (() -> Unit)? = null,
     opacity: Float? = null,
     onOpacityChange: (Float) -> Unit = {},
+    footer: @Composable ColumnScope.() -> Unit = {},
     extra: @Composable ColumnScope.() -> Unit = {},
 ) {
     val c = Cuaderno.colors
@@ -192,6 +261,7 @@ fun StyleOptionsPanel(
                     }
                 }
             }
+            footer()
         }
     }
 }
