@@ -219,6 +219,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun createNotebook(name: String, categoryId: Long?, cover: Cover, paper: PaperSpec, onCreated: (Long) -> Unit) = launch {
         onCreated(repo.createNotebook(name, categoryId, cover, paper))
     }
+    fun createAgenda(name: String, categoryId: Long?, cover: Cover, paperColor: String, options: cl.catalina.cuaderno.data.AgendaOptions, onCreated: (Long) -> Unit) = launch {
+        onCreated(repo.createAgenda(name, categoryId, cover, paperColor, options))
+    }
     fun renameNotebook(id: Long, name: String) = launch { repo.renameNotebook(id, name) }
     fun setCover(id: Long, cover: Cover) = launch { repo.setCover(id, cover) }
     fun moveNotebook(id: Long, categoryId: Long?) = launch { repo.moveNotebook(id, categoryId) }

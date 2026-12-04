@@ -115,6 +115,16 @@ object FontCatalog {
             .map { AppFont(USER_PREFIX + it.name, it.nameWithoutExtension, group = FontGroup.MINE, file = it) }
     }
 
+    private var uiTypeface: Typeface? = null
+
+    /** Inter (la fuente de la interfaz), para las fechas de las hojas de agenda. */
+    fun uiTypeface(): Typeface = synchronized(typefaces) {
+        uiTypeface ?: run {
+            if (!::appContext.isInitialized) return@synchronized Typeface.DEFAULT
+            (ResourcesCompat.getFont(appContext, R.font.inter) ?: Typeface.DEFAULT).also { uiTypeface = it }
+        }
+    }
+
     fun byKey(key: String): AppFont = fonts.firstOrNull { it.key == key } ?: builtIn.first { it.key == DEFAULT_KEY }
 
     fun toggleFavorite(key: String) {

@@ -33,13 +33,13 @@ abstract class CuadernoDatabase : RoomDatabase() {
     companion object {
         const val FILE_NAME = "cuaderno.db"
         /** Versión del esquema (súbela junto con una Migration nueva). */
-        const val VERSION = 4
+        const val VERSION = 5
 
         fun build(context: Context): CuadernoDatabase =
             Room.databaseBuilder(context, CuadernoDatabase::class.java, FILE_NAME)
                 // WAL: las escrituras no bloquean las lecturas y son más resistentes a cierres bruscos.
                 .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
 
         /** v1 → v2 (Fase 8): tablas del índice de búsqueda. No toca los datos existentes. */
@@ -72,6 +72,14 @@ abstract class CuadernoDatabase : RoomDatabase() {
          * Además, los cuadernos existentes quedan con dirección de páginas HORIZONTAL (la que usaban;
          * antes el valor por defecto era VERTICAL, pero no se usaba).
          */
+        /** v4 → v5 (agenda): fecha y acento de color de las páginas de agenda. No toca los datos. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `pages` ADD COLUMN `agendaDate` INTEGER")
+                db.execSQL("ALTER TABLE `pages` ADD COLUMN `agendaAccent` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // SQL copiado de app/schemas/.../4.json para que coincida exacto con lo que espera Room.

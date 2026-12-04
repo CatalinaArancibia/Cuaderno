@@ -92,6 +92,14 @@ data class PageEntity(
     val bookmarkName: String? = null,
     val bookmarkColor: Int? = null,
     val updatedAt: Long = 0,
+    /**
+     * Agenda (v5): fecha de la página en días desde 1970-01-01 (LocalDate.toEpochDay).
+     * Diaria = ese día; semanal = su lunes; mensual = día 1; índice anual = 1 de enero.
+     * null = página sin fecha.
+     */
+    val agendaDate: Long? = null,
+    /** Agenda (v5): color de acento del mes (ARGB); 0 = sin acento. */
+    @ColumnInfo(defaultValue = "0") val agendaAccent: Int = 0,
 )
 
 const val PAGE_A4_WIDTH = 595f

@@ -179,6 +179,32 @@ class NotebookRepository(
         id
     }
 
+    /**
+     * Crea una agenda completa: el cuaderno y todas sus páginas con fecha (ver [AgendaGenerator]),
+     * con un marcador por mes. Todo en una transacción: o se crea entera o no se crea.
+     */
+    suspend fun createAgenda(name: String, categoryId: Long?, cover: Cover, paperColor: String, options: AgendaOptions): Long = db.withTransaction {
+        val now = System.currentTimeMillis()
+        val id = lib.insertNotebook(
+            NotebookEntity(
+                name = name.trim(),
+                categoryId = categoryId,
+                position = lib.maxNotebookPosition(categoryId) + 1,
+                coverKind = if (cover.isImage) "IMAGE" else "COLOR",
+                coverColor = cover.color,
+                coverPattern = cover.pattern.name,
+                coverImage = cover.imageFile,
+                // Las páginas nuevas que se agreguen a mano serán diarias sin fecha.
+                paperType = cl.catalina.cuaderno.ink.PaperType.DAILY.name,
+                paperColor = paperColor,
+                createdAt = now,
+                updatedAt = now,
+            ),
+        )
+        pageDao.insertAll(AgendaGenerator.pages(id, options, now))
+        id
+    }
+
     suspend fun renameNotebook(id: Long, name: String) {
         val nb = lib.notebook(id) ?: return
         lib.updateNotebook(nb.copy(name = name.trim(), updatedAt = System.currentTimeMillis()))

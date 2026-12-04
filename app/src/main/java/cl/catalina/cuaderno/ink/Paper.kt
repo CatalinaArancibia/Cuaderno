@@ -11,10 +11,18 @@ enum class PaperType(val label: String) {
     GRID("Cuadriculada"),
     MUSIC("Pentagrama"),
     CORNELL("Cornell"),
-    WEEKLY("Semanal");
+    WEEKLY("Semanal"),
+    // Agenda de estilo japonés (ver AgendaPaper.kt). Usan la fecha de la página.
+    DAILY("Agenda: día"),
+    DAILY_HOURS("Agenda: día con horas"),
+    AGENDA_WEEK("Agenda: semana"),
+    MONTHLY("Agenda: mes"),
+    YEARLY("Agenda: índice anual");
 
     /** Las hojas "de página completa" (no un patrón que se repite) se ven enteras en la vista previa. */
-    val fullPagePreview: Boolean get() = this == MUSIC || this == CORNELL || this == WEEKLY
+    val fullPagePreview: Boolean get() = this == MUSIC || this == CORNELL || this == WEEKLY || isAgenda
+
+    val isAgenda: Boolean get() = this == DAILY || this == DAILY_HOURS || this == AGENDA_WEEK || this == MONTHLY || this == YEARLY
 
     companion object {
         fun from(name: String?): PaperType = entries.firstOrNull { it.name == name } ?: BLANK
@@ -33,7 +41,16 @@ enum class PaperColor(val label: String, val argb: Int, val lineArgb: Int, val d
     }
 }
 
-data class PaperSpec(val type: PaperType = PaperType.BLANK, val color: PaperColor = PaperColor.WHITE)
+/**
+ * Hoja de una página. [date] y [accent] solo los usan las hojas de agenda: la fecha de la página
+ * y el color de acento del mes (0 = sin acento).
+ */
+data class PaperSpec(
+    val type: PaperType = PaperType.BLANK,
+    val color: PaperColor = PaperColor.WHITE,
+    val date: java.time.LocalDate? = null,
+    val accent: Int = 0,
+)
 
 /**
  * Dibuja el patrón de la hoja en coordenadas de página (puntos tipográficos).
@@ -54,6 +71,11 @@ object PaperRenderer {
         paint.isAntiAlias = true
         when (paper.type) {
             PaperType.BLANK -> {}
+            PaperType.DAILY -> AgendaRenderer.drawDaily(canvas, paper, paint, w, h, hours = false)
+            PaperType.DAILY_HOURS -> AgendaRenderer.drawDaily(canvas, paper, paint, w, h, hours = true)
+            PaperType.AGENDA_WEEK -> AgendaRenderer.drawWeek(canvas, paper, paint, w, h)
+            PaperType.MONTHLY -> AgendaRenderer.drawMonth(canvas, paper, paint, w, h)
+            PaperType.YEARLY -> AgendaRenderer.drawYear(canvas, paper, paint, w, h)
             PaperType.LINED -> {
                 paint.color = paper.color.lineArgb
                 paint.strokeWidth = 0.85f

@@ -292,7 +292,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val next = pages.getOrNull(_notebook.value.pageIndex + 1)
         _notebook.update {
             it.copy(
-                paper = PaperSpec(PaperType.from(type), PaperColor.from(color)),
+                paper = cl.catalina.cuaderno.ink.PageRenderer.paperOf(page, nb),
                 pageHasOwnPaper = page.paperType != null,
                 pageWidth = page.width,
                 pageHeight = page.height,
@@ -357,6 +357,48 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ir a una página por su id (desde las miniaturas, marcadores, esquema o hipervínculos). */
     fun goToPageId(pageId: Long) = selectWhenAvailable(pageId)
+
+    /**
+     * Navegación de la agenda con un toque de dedo en (px, py) (coordenadas de página):
+     * día del mes o del índice anual → su página diaria; mes del índice → su página mensual;
+     * encabezado de un día en la semana → su página diaria; "‹ Mes" → la página del mes.
+     * Devuelve true si el toque era de la agenda.
+     */
+    fun agendaTap(px: Float, py: Float): Boolean {
+        val nb = _notebook.value.notebook ?: return false
+        val page = pages.getOrNull(_notebook.value.pageIndex) ?: return false
+        val date = page.agendaDate?.let { java.time.LocalDate.ofEpochDay(it) } ?: return false
+        val type = PaperType.from(page.paperType ?: nb.paperType)
+        val w = page.width
+        val h = page.height
+        val L = cl.catalina.cuaderno.ink.AgendaLayout
+        fun daily(d: java.time.LocalDate) = go(d, PaperType.DAILY, PaperType.DAILY_HOURS, missing = "Esta agenda no tiene página para ese día")
+        fun monthly(d: java.time.LocalDate) = go(d.withDayOfMonth(1), PaperType.MONTHLY, missing = "Esta agenda no tiene página para ese mes")
+        return when (type) {
+            PaperType.MONTHLY -> L.monthDayAt(w, h, date, px, py)?.let { daily(it) } ?: false
+            PaperType.DAILY, PaperType.DAILY_HOURS ->
+                if (L.backLinkRect(w).contains(px, py)) monthly(date) else false
+            PaperType.AGENDA_WEEK -> when {
+                L.backLinkRect(w).contains(px, py) -> monthly(date)
+                else -> L.weekDayAt(w, h, date, px, py)?.let { daily(it) } ?: false
+            }
+            PaperType.YEARLY -> L.yearCellAt(w, h, px, py)?.let { (month, day) ->
+                if (day == 0) monthly(java.time.LocalDate.of(date.year, month, 1))
+                else if (day <= java.time.YearMonth.of(date.year, month).lengthOfMonth()) daily(java.time.LocalDate.of(date.year, month, day))
+                else false
+            } ?: false
+            else -> false
+        }
+    }
+
+    /** Va a la primera página con esa fecha y uno de esos tipos; si no hay, avisa. */
+    private fun go(date: java.time.LocalDate, vararg types: PaperType, missing: String): Boolean {
+        val nb = _notebook.value.notebook ?: return false
+        val epoch = date.toEpochDay()
+        val target = pages.firstOrNull { it.agendaDate == epoch && PaperType.from(it.paperType ?: nb.paperType) in types }
+        if (target != null) goToPageId(target.id) else showMessage(missing)
+        return true
+    }
 
     /** Arrastrar páginas en las miniaturas: quedan juntas desde la posición [toIndex]. */
     fun movePages(ids: List<Long>, toIndex: Int) {

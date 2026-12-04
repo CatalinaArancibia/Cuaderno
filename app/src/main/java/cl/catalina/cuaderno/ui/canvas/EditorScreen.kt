@@ -236,7 +236,8 @@ fun EditorScreen(
             view.tapeWidth = tools.tape.width
             view.rulerVisible = rulerOn
             view.audioClock = if (showAudio) vm::audioClock else null
-            view.onPageTap = if (showAudio) { px, py -> vm.seekToStrokeAt(px, py) } else null
+            // Con el audio abierto, tocar un trazo salta a ese momento; si no, la agenda navega.
+            view.onPageTap = if (showAudio) { px, py -> vm.seekToStrokeAt(px, py) } else { px, py -> vm.agendaTap(px, py) }
             view.magnifierOn = magOn
             view.verticalPaging = nb.notebook?.pageDirection == "VERTICAL"
             view.inputEnabled = page.loaded

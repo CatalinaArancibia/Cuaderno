@@ -22,6 +22,8 @@ object PageRenderer {
     fun paperOf(page: PageEntity, nb: NotebookEntity) = PaperSpec(
         PaperType.from(page.paperType ?: nb.paperType),
         PaperColor.from(page.paperColor ?: nb.paperColor),
+        page.agendaDate?.let { java.time.LocalDate.ofEpochDay(it) },
+        page.agendaAccent,
     )
 
     /**

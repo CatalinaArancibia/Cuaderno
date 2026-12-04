@@ -375,6 +375,10 @@ fun LibraryScreen(
                 dismiss()
                 vm.createNotebook(name, cat, cover, paper, onOpenNotebook)
             },
+            onCreateAgenda = { name, cat, cover, paperColor, options ->
+                dismiss()
+                vm.createAgenda(name, cat, cover, paperColor, options, onOpenNotebook)
+            },
             onDismiss = dismiss,
         )
         is LibraryDialog.RenameNotebook -> TextInputDialog(

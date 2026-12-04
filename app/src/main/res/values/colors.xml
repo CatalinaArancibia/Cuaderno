@@ -4,5 +4,5 @@
     <color name="fondo_ventana">#FFF7F4EE</color>
     <color name="mesa">#FFF7F4EE</color>
     <!-- Ícono de la app -->
-    <color name="icono_fondo">#FF2F5D8A</color>
+    <color name="icono_fondo">#FFF7F4EE</color>
 </resources>

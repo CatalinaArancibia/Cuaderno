@@ -131,7 +131,8 @@ interface PageDao {
     @Query("UPDATE pages SET width = :width, height = :height WHERE id = :id")
     suspend fun setSize(id: Long, width: Float, height: Float)
 
-    @Query("UPDATE pages SET paperType = NULL, paperColor = NULL WHERE notebookId = :notebookId")
+    // Las páginas de agenda (con fecha) conservan su tipo: su diseño depende de la fecha.
+    @Query("UPDATE pages SET paperType = CASE WHEN agendaDate IS NULL THEN NULL ELSE paperType END, paperColor = NULL WHERE notebookId = :notebookId")
     suspend fun clearPaperOverrides(notebookId: Long)
 
     /** Abre un hueco en [from] corriendo una posición las páginas siguientes. */

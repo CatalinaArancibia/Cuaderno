@@ -1,5 +1,10 @@
 package cl.catalina.cuaderno.ui.library
 
+import androidx.compose.material3.SegmentedButton
+import cl.catalina.cuaderno.ink.PaperColor
+import cl.catalina.cuaderno.ink.AgendaLayout
+import cl.catalina.cuaderno.data.AgendaGenerator
+import cl.catalina.cuaderno.data.AgendaOptions
 import cl.catalina.cuaderno.ui.theme.GlassDialog
 import cl.catalina.cuaderno.ui.theme.DialogButton
 import android.net.Uri
@@ -200,9 +205,13 @@ fun NewNotebookDialog(
     importImage: suspend (Uri) -> String?,
     discardImages: (Collection<String>) -> Unit,
     onCreate: (name: String, categoryId: Long?, cover: Cover, paper: PaperSpec) -> Unit,
+    onCreateAgenda: (name: String, categoryId: Long?, cover: Cover, paperColor: String, options: AgendaOptions) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
+    var agenda by remember { mutableStateOf(false) }
+    val today = remember { java.time.LocalDate.now() }
+    var options by remember { mutableStateOf(AgendaOptions(year = today.year, startMonth = today.monthValue)) }
     var categoryId by remember { mutableStateOf(initialCategoryId) }
     var cover by remember { mutableStateOf(Cover.default) }
     var paper by remember { mutableStateOf(PaperSpec()) }
@@ -214,10 +223,21 @@ fun NewNotebookDialog(
         title = { Text("Nuevo cuaderno") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                androidx.compose.material3.SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    listOf("Cuaderno", "Agenda").forEachIndexed { i, label ->
+                        SegmentedButton(
+                            selected = agenda == (i == 1),
+                            onClick = { agenda = i == 1 },
+                            shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(i, 2),
+                        ) { Text(label) }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nombre") },
+                    label = { Text(if (agenda) "Nombre (opcional)" else "Nombre") },
+                    placeholder = if (agenda) ({ Text("Agenda ${options.year}") }) else null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -237,23 +257,90 @@ fun NewNotebookDialog(
                 Spacer(Modifier.height(12.dp))
                 CoverPicker(cover, { cover = it }, session, importImage)
                 Spacer(Modifier.height(16.dp))
-                Text("Hoja por defecto", style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(6.dp))
-                PaperPicker(paper) { paper = it }
+                if (agenda) {
+                    AgendaOptionsPicker(options, { options = it }, paper.color) { paper = paper.copy(color = it) }
+                } else {
+                    Text("Hoja por defecto", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    PaperPicker(paper) { paper = it }
+                }
             }
         },
         confirmButton = {
             DialogButton(
-                enabled = name.isNotBlank(),
+                enabled = if (agenda) options.anySection else name.isNotBlank(),
                 onClick = {
                     discardImages(session.unused(cover))
-                    onCreate(name.trim(), categoryId, cover, paper)
+                    if (agenda) onCreateAgenda(name.trim().ifEmpty { "Agenda ${options.year}" }, categoryId, cover, paper.color.name, options)
+                    else onCreate(name.trim(), categoryId, cover, paper)
                 },
             ) { Text("Crear") }
         },
         dismissButton = {
             DialogButton(onClick = { discardImages(session.imported); onDismiss() }) { Text("Cancelar") }
         },
+    )
+}
+
+/**
+ * Opciones de la agenda: año, mes de inicio (cubre 12 meses), secciones, columna de horas,
+ * acento de color por mes y color del papel.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AgendaOptionsPicker(
+    o: AgendaOptions,
+    onChange: (AgendaOptions) -> Unit,
+    paperColor: PaperColor,
+    onPaperColor: (PaperColor) -> Unit,
+) {
+    var monthMenu by remember { mutableStateOf(false) }
+    Text("Año y mes de inicio", style = MaterialTheme.typography.titleSmall)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        cl.catalina.cuaderno.ui.theme.GlassIconButton(cl.catalina.cuaderno.ui.theme.Sym.chevronLeft, "Año anterior", { onChange(o.copy(year = o.year - 1)) })
+        Text("${o.year}", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+        cl.catalina.cuaderno.ui.theme.GlassIconButton(cl.catalina.cuaderno.ui.theme.Sym.chevronRight, "Año siguiente", { onChange(o.copy(year = o.year + 1)) })
+        Spacer(Modifier.width(12.dp))
+        Box {
+            OutlinedButton(onClick = { monthMenu = true }) { Text(AgendaLayout.monthName(o.startMonth)) }
+            DropdownMenu(expanded = monthMenu, onDismissRequest = { monthMenu = false }) {
+                for (m in 1..12) DropdownMenuItem(text = { Text(AgendaLayout.monthName(m)) }, onClick = { onChange(o.copy(startMonth = m)); monthMenu = false })
+            }
+        }
+    }
+    val endMonth = (o.startMonth + 10) % 12 + 1
+    val endYear = if (o.startMonth == 1) o.year else o.year + 1
+    Text(
+        "12 meses: de ${AgendaLayout.monthName(o.startMonth).lowercase()} ${o.year} a ${AgendaLayout.monthName(endMonth).lowercase()} $endYear.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(12.dp))
+    Text("Secciones", style = MaterialTheme.typography.titleSmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(o.yearly, { onChange(o.copy(yearly = !o.yearly)) }, { Text("Índice anual") })
+        FilterChip(o.monthly, { onChange(o.copy(monthly = !o.monthly)) }, { Text("Mensual") })
+        FilterChip(o.weekly, { onChange(o.copy(weekly = !o.weekly)) }, { Text("Semanal") })
+        FilterChip(o.daily, { onChange(o.copy(daily = !o.daily)) }, { Text("Diaria") })
+    }
+    if (!o.anySection) {
+        Text("Elige al menos una sección.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
+    Spacer(Modifier.height(8.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(o.hours, { onChange(o.copy(hours = !o.hours)) }, { Text("Columna de horas") }, enabled = o.daily)
+        FilterChip(o.accents, { onChange(o.copy(accents = !o.accents)) }, { Text("Color por mes") })
+    }
+    Spacer(Modifier.height(8.dp))
+    Text("Papel", style = MaterialTheme.typography.titleSmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (c in PaperColor.entries) FilterChip(paperColor == c, { onPaperColor(c) }, { Text(c.label) })
+    }
+    val pages = remember(o) { AgendaGenerator.pages(0, o, 0).size }
+    Text(
+        "Se crearán $pages páginas, con un marcador por mes. Tocar un día del mes lleva a su página; \"‹ Mes\" vuelve.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
