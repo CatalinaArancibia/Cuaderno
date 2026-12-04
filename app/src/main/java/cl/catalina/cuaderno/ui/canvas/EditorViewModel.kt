@@ -978,11 +978,44 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Color de la línea si está elegida; si no, de la tinta (y si estaba el borrador, vuelve a la tinta). */
-    fun setColor(color: Int) = updateTools {
-        if (it.selection == ToolSelection.SELECT) clearSelection()
+    fun setColor(color: Int) = updateTools { t ->
+        if (t.selection == ToolSelection.SELECT) clearSelection()
+        // Si el color es un favorito, esa casilla pasa a ser la más reciente (para el botón +).
+        val slot = t.favorites.indexOfFirst { (it and 0xFFFFFF) == (color and 0xFFFFFF) }
+        val it = if (slot >= 0) t.touchFavorite(slot) else t
         if (it.selection == ToolSelection.LINE) it.copy(line = it.line.copy(color = color))
         else if (it.selection == ToolSelection.TAPE) it.copy(tape = it.tape.copy(color = color))
-        else it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(color = color)).copy(selection = ToolSelection.INK)
+        else {
+            // La tinta conserva su opacidad al cambiar de color.
+            val old = it.styleOf(it.currentTool).color
+            val keep = if (it.currentTool == InkTool.HIGHLIGHTER) color else (color and 0xFFFFFF) or (old and 0xFF000000.toInt())
+            it.withStyle(it.currentTool, it.styleOf(it.currentTool).copy(color = keep)).copy(selection = ToolSelection.INK)
+        }
+    }
+
+    /** Opacidad de la herramienta de tinta actual (20–100 %). El destacador no cambia. */
+    fun setOpacity(opacity: Float) = updateTools {
+        val tool = it.currentTool
+        if (tool == InkTool.HIGHLIGHTER) it else {
+            val st = it.styleOf(tool)
+            val a = (opacity.coerceIn(MIN_OPACITY, 1f) * 255f).toInt().coerceIn(0, 255)
+            it.withStyle(tool, st.copy(color = (st.color and 0xFFFFFF) or (a shl 24)))
+        }
+    }
+
+    /** Botón + de Favoritos: guarda el color actual en la casilla usada hace más tiempo. */
+    fun addFavorite() {
+        val t = tools.value
+        val color = t.activeStyle.color or 0xFF000000.toInt()
+        if (t.favorites.any { (it and 0xFFFFFF) == (color and 0xFFFFFF) }) {
+            showMessage("Ese color ya está en favoritos")
+            return
+        }
+        val slot = t.leastRecentFavoriteSlot
+        updateTools {
+            val list = it.favorites.toMutableList().also { l -> l[slot] = color }
+            it.copy(favoritesByKey = it.favoritesByKey + (it.activeKey to list)).touchFavorite(slot)
+        }
     }
 
     fun setWidth(width: Float) = updateTools {
@@ -999,8 +1032,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Fija el color actual (de la línea o de la tinta) en la casilla de favorito [slot]. */
     fun pinFavorite(slot: Int) = updateTools {
         val color = it.activeStyle.color
-        val list = it.favorites.toMutableList().also { l -> l[slot] = color }
-        it.copy(favoritesByKey = it.favoritesByKey + (it.activeKey to list))
+        val list = it.favorites.toMutableList().also { l -> l[slot] = color or 0xFF000000.toInt() }
+        it.copy(favoritesByKey = it.favoritesByKey + (it.activeKey to list)).touchFavorite(slot)
     }
 
     fun setNibAngle(deg: Float) = updateTools { it.copy(nibAngleDeg = deg.coerceIn(0f, 180f)) }
@@ -1291,6 +1324,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
+        /** Opacidad mínima de la tinta (como el slider del diseño: 20–100 %). */
+        const val MIN_OPACITY = 0.2f
         /** Tiempo sin escribir antes de embellecer lo escrito. */
         const val BEAUTIFY_DELAY_MS = 1500L
         const val NEWLINE = "\n"

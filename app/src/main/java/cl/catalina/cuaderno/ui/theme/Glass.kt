@@ -35,6 +35,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -62,35 +68,86 @@ import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeChild
 
 /*
- * Componentes de "vidrio esmerilado". El vidrio es:
- *  - un relleno translúcido (Cuaderno.colors.glass),
- *  - un brillo interno suave (degradado de arriba hacia abajo),
- *  - un borde de luz de 1 dp: blanco arriba, gris suave abajo,
- *  - una sombra difusa y amplia del color `shadow` (nunca negro duro),
- *  - y, cuando hay un HazeState (solo biblioteca, Android 12+), desenfoque real de lo de atrás.
+ * Componentes de "vidrio esmerilado", con los valores del diseño de Stitch
+ * (.glass-bar, .glass-btn, .glass-popover en docs/referencias/editor.html):
+ *  - relleno blanco al 60 % (Cuaderno.colors.glass),
+ *  - borde de 1 dp blanco al 45 % con el borde superior al 70 %,
+ *  - sombras cálidas exactas rgba(45, 38, 25, …) en dos capas ([GlassShadow]),
+ *  - y, cuando hay un HazeState (solo biblioteca, Android 12+), desenfoque real de lo de atrás
+ *    (22/28/30 dp). En el editor el desenfoque lo dibuja el lienzo (GlassBackdrop), con la
+ *    saturación del 165 %; Haze 1.1.1 no ofrece saturación.
  */
 
 /** ¿El sistema puede desenfocar (RenderEffect, Android 12+)? Si no, el vidrio es más opaco. */
 val blurSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-/** Borde de luz del vidrio. */
+/** Borde de luz del vidrio: 45 % alrededor y 70 % arriba. */
 @Composable
 fun glassEdge(): BorderStroke {
     val c = Cuaderno.colors
-    return BorderStroke(Sizes.border, Brush.verticalGradient(listOf(c.glassEdgeTop, c.glassEdgeBottom)))
+    val edge = with(LocalDensity.current) { 3.dp.toPx() }
+    return BorderStroke(Sizes.border, Brush.verticalGradient(listOf(c.glassEdgeTop, c.glassEdgeBottom), startY = 0f, endY = edge))
+}
+
+/**
+ * Sombras CSS (box-shadow) exactas: cada capa con su desplazamiento, desenfoque, extensión y
+ * opacidad, en el tono cálido del diseño. Como en CSS, la sombra no se dibuja debajo de la
+ * superficie (se recorta su forma), así no oscurece el vidrio translúcido.
+ * Necesita Android 9+ (sombras de Paint con aceleración por hardware); antes se usa una sombra
+ * de elevación aproximada.
+ */
+@Composable
+fun Modifier.glassShadow(shape: Shape, shadow: GlassShadow): Modifier {
+    if (shadow.layers.isEmpty()) return this
+    val dark = Cuaderno.colors.isDark
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+        val c = Cuaderno.colors.shadow
+        return this.shadow(shadow.layers.first().blur / 3, shape, clip = false, ambientColor = c, spotColor = c)
+    }
+    return this.drawWithCache {
+        val outline = shape.createOutline(size, layoutDirection, this)
+        val path = androidx.compose.ui.graphics.Path().apply { addOutline(outline) }.asAndroidPath()
+        val layers = shadow.layers.map { l ->
+            val color = if (dark) Color.Black.copy(alpha = (l.alpha * 3f).coerceAtMost(1f)) else Palette.warmShadow(l.alpha)
+            val spread = l.spread.toPx()
+            val shaped = android.graphics.Path(path)
+            if (spread != 0f && size.width > 0f && size.height > 0f) {
+                val m = android.graphics.Matrix()
+                m.setScale((size.width + 2 * spread) / size.width, (size.height + 2 * spread) / size.height, size.width / 2f, size.height / 2f)
+                shaped.transform(m)
+            }
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = android.graphics.Color.BLACK
+                // Desenfoque CSS B ≈ sigma B/2 → radio de Android ≈ 0,87 B.
+                setShadowLayer((l.blur.toPx() * 0.866f).coerceAtLeast(0.5f), 0f, l.y.toPx(), color.toArgb())
+            }
+            shaped to paint
+        }
+        onDrawBehind {
+            drawIntoCanvas { c ->
+                val nc = c.nativeCanvas
+                nc.save()
+                nc.clipOutPath(path)
+                for ((p, paint) in layers) nc.drawPath(p, paint)
+                nc.restore()
+            }
+        }
+    }
 }
 
 /**
  * Aplica el estilo de vidrio a cualquier elemento. Con [haze] (y Android 12+) desenfoca lo que
  * queda detrás; si no, usa un relleno translúcido sin desenfoque.
- * [strong] = más opaco (menús, diálogos). [elevation] = tamaño de la sombra difusa.
+ * [strong] = más opaco (menús, diálogos sin desenfoque). [elevation] = sombra del diseño
+ * (Shadows.bar, button, popover o none). [blur] = radio del desenfoque con Haze.
  */
 @Composable
 fun Modifier.glass(
     shape: Shape,
     haze: HazeState? = null,
     strong: Boolean = false,
-    elevation: Dp = Shadows.glass,
+    elevation: GlassShadow = Shadows.bar,
+    blur: Dp = Sizes.blur,
 ): Modifier {
     val c = Cuaderno.colors
     val fill = when {
@@ -99,15 +156,14 @@ fun Modifier.glass(
         haze == null -> c.glass
         else -> c.glassFallback
     }
-    var m = this
-    if (elevation > 0.dp) m = m.shadow(elevation, shape, clip = false, ambientColor = c.shadow, spotColor = c.shadow)
+    var m = this.glassShadow(shape, elevation)
     m = if (haze != null) {
         m.hazeChild(
             haze, shape,
             HazeStyle(
                 backgroundColor = c.paper,
                 tint = HazeTint(fill),
-                blurRadius = Sizes.blur,
+                blurRadius = blur,
                 noiseFactor = 0f,
                 fallbackTint = HazeTint(c.glassFallback),
             ),
@@ -117,7 +173,6 @@ fun Modifier.glass(
     }
     return m
         .clip(shape)
-        .background(Brush.verticalGradient(listOf(c.glassSheen, Color.Transparent)))
         .border(glassEdge(), shape)
 }
 
@@ -128,7 +183,7 @@ fun GlassSurface(
     shape: Shape = RoundedCornerShape(Radii.card),
     haze: HazeState? = null,
     strong: Boolean = false,
-    elevation: Dp = Shadows.glass,
+    elevation: GlassShadow = Shadows.bar,
     content: @Composable () -> Unit,
 ) {
     Box(modifier.glass(shape, haze, strong, elevation)) {
@@ -139,14 +194,14 @@ fun GlassSurface(
 // ------------------------------------------------------------------ íconos
 
 private val SymbolsLine = FontFamily(
-    Font(R.font.symbols_rounded, variationSettings = FontVariation.Settings(FontVariation.Setting("FILL", 0f))),
+    Font(R.font.symbols_outlined, variationSettings = FontVariation.Settings(FontVariation.Setting("FILL", 0f))),
 )
 private val SymbolsFilled = FontFamily(
-    Font(R.font.symbols_rounded, variationSettings = FontVariation.Settings(FontVariation.Setting("FILL", 1f))),
+    Font(R.font.symbols_outlined, variationSettings = FontVariation.Settings(FontVariation.Setting("FILL", 1f))),
 )
 
 /**
- * Ícono de la interfaz (Material Symbols Rounded, línea fina). [symbol] es una constante de [Sym].
+ * Ícono de la interfaz (Material Symbols Outlined, línea fina). [symbol] es una constante de [Sym].
  * [filled] = versión rellena (para estados activos, p. ej. una estrella de favorito).
  */
 @Composable
@@ -187,7 +242,7 @@ private fun pressScale(interaction: MutableInteractionSource, pressed: Float = 0
 }
 
 /**
- * Botón circular de vidrio con un ícono. Dibuja [size] pero su zona táctil es de al menos 48 dp.
+ * Botón circular de vidrio con un ícono. Dibuja [size] pero su zona táctil es de al menos 44 dp.
  * [selected] lo marca con el acento.
  */
 @Composable
@@ -200,7 +255,7 @@ fun GlassIconButton(
     haze: HazeState? = null,
     selected: Boolean = false,
     enabled: Boolean = true,
-    elevation: Dp = Shadows.glass / 2,
+    elevation: GlassShadow = Shadows.button,
     iconSize: Dp = Sizes.icon,
 ) {
     val c = Cuaderno.colors
@@ -218,7 +273,7 @@ fun GlassIconButton(
             Modifier
                 .size(size)
                 .scale(pressScale(interaction))
-                .glass(CircleShape, haze, elevation = elevation)
+                .glass(CircleShape, haze, elevation = elevation, blur = Sizes.blurButton)
                 .then(if (selected) Modifier.background(c.accentSoft) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
@@ -236,7 +291,7 @@ fun GlassPillButton(
     symbol: String? = null,
     haze: HazeState? = null,
     height: Dp = Sizes.pillHeight,
-    elevation: Dp = Shadows.glass / 2,
+    elevation: GlassShadow = Shadows.button,
     enabled: Boolean = true,
 ) {
     val c = Cuaderno.colors
@@ -246,16 +301,16 @@ fun GlassPillButton(
             .defaultMinSize(minHeight = Sizes.touch)
             .scale(pressScale(interaction))
             .height(height)
-            .glass(CircleShape, haze, elevation = elevation)
+            .glass(CircleShape, haze, elevation = elevation, blur = Sizes.blurButton)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(PaddingValues(start = if (symbol != null) Spacing.l else Spacing.xl, end = Spacing.xl)),
+            .padding(PaddingValues(start = if (symbol != null) Spacing.m else Spacing.l, end = Spacing.l)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (symbol != null) {
-            SymbolIcon(symbol, null, tint = if (enabled) c.ink else c.inkFaint)
+            SymbolIcon(symbol, null, size = Sizes.iconSmall, tint = if (enabled) c.ink else c.inkFaint)
             Spacer(Modifier.width(Spacing.s))
         }
-        Text(text, style = MaterialTheme.typography.labelLarge, color = if (enabled) c.ink else c.inkFaint)
+        Text(text, style = MaterialTheme.typography.labelMedium, color = if (enabled) c.ink else c.inkFaint)
     }
 }
 
@@ -277,11 +332,11 @@ fun PrimaryButton(
             .defaultMinSize(minHeight = Sizes.touch)
             .scale(pressScale(interaction))
             .height(Sizes.pillHeight)
-            .shadow(Shadows.card, CircleShape, ambientColor = c.shadow, spotColor = c.shadow)
+            .glassShadow(CircleShape, Shadows.button)
             .clip(CircleShape)
             .background(bg)
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = Spacing.xl),
+            .padding(horizontal = Spacing.l),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (symbol != null) {
@@ -300,7 +355,7 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier) {
         modifier
             .clip(CircleShape)
             .background(c.accentSoft)
-            .padding(horizontal = Spacing.s, vertical = Spacing.xxs),
+            .padding(horizontal = Spacing.s, vertical = Spacing.xs),
     ) {
         Text("$count", style = MaterialTheme.typography.labelSmall, color = c.inkMuted)
     }
@@ -325,7 +380,7 @@ fun GlassMenu(
         shape = RoundedCornerShape(Radii.menu),
         containerColor = Cuaderno.colors.glassStrong,
         tonalElevation = 0.dp,
-        shadowElevation = Shadows.glass,
+        shadowElevation = Shadows.menuElevation,
         border = glassEdge(),
         content = content,
     )
@@ -347,7 +402,7 @@ fun GlassMenuItem(
         leadingIcon = symbol?.let { { SymbolIcon(it, null, tint = if (danger) c.danger else c.inkMuted) } },
         onClick = onClick,
         enabled = enabled,
-        contentPadding = PaddingValues(horizontal = Spacing.l),
+        contentPadding = PaddingValues(horizontal = Spacing.m),
     )
 }
 
@@ -357,7 +412,8 @@ fun GlassMenuItem(
 @Composable
 fun Modifier.paperBackground(dots: Boolean): Modifier {
     val c = Cuaderno.colors
-    val step = with(LocalDensity.current) { 22.dp.toPx() }
+    // .paper-desk: puntos de 1 dp cada 20 dp, rgba(28, 28, 24, 0.085).
+    val step = with(LocalDensity.current) { 20.dp.toPx() }
     val r = with(LocalDensity.current) { 1.dp.toPx() }
     return this
         .background(c.paper)

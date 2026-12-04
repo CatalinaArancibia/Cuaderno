@@ -69,17 +69,17 @@ fun GlassDialog(
         Column(
             modifier
                 .widthIn(min = 280.dp, max = 560.dp)
-                .glass(RoundedCornerShape(Radii.dialog), strong = !blur, elevation = Shadows.glassRaised)
-                .padding(Spacing.xl),
+                .glass(RoundedCornerShape(Radii.dialog), strong = !blur, elevation = Shadows.popover)
+                .padding(Spacing.l),
         ) {
             CompositionLocalProvider(LocalContentColor provides c.ink) {
                 if (icon != null) {
                     Box(Modifier.align(Alignment.CenterHorizontally)) { icon() }
-                    Spacer(Modifier.height(Spacing.l))
+                    Spacer(Modifier.height(Spacing.m))
                 }
                 if (title != null) {
                     ProvideTextStyle(MaterialTheme.typography.headlineSmall) { title() }
-                    Spacer(Modifier.height(Spacing.l))
+                    Spacer(Modifier.height(Spacing.m))
                 }
                 if (text != null) {
                     Box(Modifier.weight(1f, fill = false)) {
@@ -87,7 +87,7 @@ fun GlassDialog(
                             ProvideTextStyle(MaterialTheme.typography.bodyMedium) { text() }
                         }
                     }
-                    Spacer(Modifier.height(Spacing.xl))
+                    Spacer(Modifier.height(Spacing.l))
                 }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.s, Alignment.End),
@@ -149,7 +149,7 @@ fun DialogButton(
             if (enabled) c.onPrimarySolid else c.onPrimarySolid.copy(alpha = 0.7f), enabled, onClick, content,
         )
         DialogSlot.DISMISS -> PillRow(
-            modifier.glass(CircleShape, elevation = 0.dp),
+            modifier.glass(CircleShape, elevation = Shadows.none),
             if (enabled) c.ink else c.inkFaint, enabled, onClick, content,
         )
     }
@@ -169,7 +169,7 @@ private fun PillRow(
         modifier = modifier
             .heightIn(min = Sizes.touch)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = Spacing.xl - Spacing.xs),
+            .padding(horizontal = Spacing.l - Spacing.xs),
     ) {
         CompositionLocalProvider(LocalContentColor provides color, LocalDialogSlot provides DialogSlot.NONE) {
             ProvideTextStyle(MaterialTheme.typography.labelLarge) { content() }

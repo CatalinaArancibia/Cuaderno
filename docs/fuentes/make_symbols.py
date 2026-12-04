@@ -3,7 +3,7 @@ from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 from fontTools import subset
 src, cpfile, out, ktout = sys.argv[1:5]
-names = open(sys.argv[5]).read().split()
+names = list(dict.fromkeys(open(sys.argv[5]).read().split()))  # sin repetidos
 cp = dict(l.split() for l in open(cpfile))
 f = TTFont(src, lazy=False)
 opts = subset.Options()
@@ -22,7 +22,7 @@ with open(ktout, 'w', encoding='utf-8') as k:
     k.write('''package cl.catalina.cuaderno.ui.theme
 
 /**
- * Íconos de la interfaz: caracteres de la fuente Material Symbols Rounded (res/font/symbols_rounded.ttf,
+ * Íconos de la interfaz: caracteres de la fuente Material Symbols Outlined (res/font/symbols_outlined.ttf,
  * licencia Apache 2.0), recortada a solo estos íconos, con grosor ligero (300) y el eje FILL
  * (0 = línea, 1 = relleno). Se dibujan con [SymbolIcon].
  *

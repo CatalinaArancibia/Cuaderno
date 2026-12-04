@@ -2,7 +2,7 @@
 <resources>
     <!-- Fondo de la ventana al arrancar y "mesa" detrás de la hoja (tema claro). -->
     <color name="fondo_ventana">#FFF7F4EE</color>
-    <color name="mesa">#FFEDE9E1</color>
+    <color name="mesa">#FFF7F4EE</color>
     <!-- Ícono de la app -->
     <color name="icono_fondo">#FF2F5D8A</color>
 </resources>

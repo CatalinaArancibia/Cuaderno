@@ -59,6 +59,26 @@ object StrokeRenderer {
         paint.reset()
         paint.isAntiAlias = true
         paint.color = style.color
+        // Opacidad del bolígrafo y la pluma: el trazo se dibuja opaco en una capa propia y la
+        // capa se aplica con la opacidad. Así los tramos que se solapan no se oscurecen.
+        val alpha = android.graphics.Color.alpha(style.color)
+        if (alpha < 255 && (style.tool == InkTool.BALLPOINT || style.tool == InkTool.FOUNTAIN)) {
+            var l = points[0].x; var t = points[0].y; var r = l; var b = t
+            for (p in points) {
+                if (p.x < l) l = p.x
+                if (p.x > r) r = p.x
+                if (p.y < t) t = p.y
+                if (p.y > b) b = p.y
+            }
+            val pad = style.width * 1.5f + 1f
+            val save = canvas.saveLayerAlpha(l - pad, t - pad, r + pad, b + pad, alpha)
+            val opaque = style.copy(color = style.color or 0xFF000000.toInt())
+            paint.color = opaque.color
+            if (style.tool == InkTool.BALLPOINT) drawBallpoint(canvas, points, opaque, paint)
+            else drawFountain(canvas, points, opaque, paint)
+            canvas.restoreToCount(save)
+            return
+        }
         when (style.tool) {
             InkTool.BALLPOINT -> drawBallpoint(canvas, points, style, paint)
             InkTool.FOUNTAIN -> drawFountain(canvas, points, style, paint)

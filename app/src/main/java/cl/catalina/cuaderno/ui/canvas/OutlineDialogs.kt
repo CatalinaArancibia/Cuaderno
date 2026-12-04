@@ -68,7 +68,7 @@ fun OutlinePanel(
         cl.catalina.cuaderno.ui.theme.GlassSurface(
             shape = androidx.compose.foundation.shape.RoundedCornerShape(topEnd = cl.catalina.cuaderno.ui.theme.Radii.dialog, bottomEnd = cl.catalina.cuaderno.ui.theme.Radii.dialog),
             strong = true,
-            elevation = cl.catalina.cuaderno.ui.theme.Shadows.glassRaised,
+            elevation = cl.catalina.cuaderno.ui.theme.Shadows.popover,
             modifier = Modifier
                 .fillMaxHeight()
                 .width(340.dp)

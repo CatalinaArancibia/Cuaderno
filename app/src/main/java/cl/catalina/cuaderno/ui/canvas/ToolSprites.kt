@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -9,9 +10,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 
 /** Instrumentos de la repisa, de izquierda a derecha. */
@@ -25,234 +32,237 @@ enum class ShelfTool(val label: String) {
 }
 
 /*
- * Los instrumentos se dibujan con vectores propios (Canvas), vistos de frente y verticales, con la
- * punta arriba. La luz viene de la izquierda: cada cuerpo cilíndrico lleva un degradado horizontal
- * (borde oscuro → brillo → tono medio → borde oscuro). La punta toma el color de la herramienta.
- * Los colores de los materiales (metal, madera, plástico) son parte del dibujo, no de la interfaz.
+ * Los instrumentos se dibujan con vectores propios a partir de los SVG del diseño de Stitch
+ * (docs/referencias/editor.html): mismas coordenadas (viewBox de 36 × 68, o 32 × 68 centrado),
+ * mismos degradados, más algunos detalles (brillos, bordes finos, vetas, clip).
+ * La tinta (plumín, anillo, punta) toma el color de la herramienta. Los colores de los
+ * materiales (metal, madera, plástico) son parte del dibujo, no de la interfaz.
  */
 
-private val Metal = listOf(Color(0xFF8E9096), Color(0xFFF4F4F6), Color(0xFFC9CBD0), Color(0xFF9A9CA2))
-private val WhitePlastic = listOf(Color(0xFFCFCCC6), Color(0xFFFFFFFF), Color(0xFFF2F0EC), Color(0xFFC4C1BA))
-private val DarkPlastic = listOf(Color(0xFF26272B), Color(0xFF55565C), Color(0xFF3A3B40), Color(0xFF232428))
-private val Wood = listOf(Color(0xFFCFA772), Color(0xFFF1D7AE), Color(0xFFE2BE8A), Color(0xFFC79D66))
-private val Gold = listOf(Color(0xFFA9853F), Color(0xFFF3DC9A), Color(0xFFC9A65A), Color(0xFF9C7A36))
+private const val VB_W = 36f
+private const val VB_H = 68f
 
-/** Degradado cilíndrico entre [left] y [right]. */
-private fun cylinder(colors: List<Color>, left: Float, right: Float) = Brush.horizontalGradient(
-    0f to colors[0], 0.32f to colors[1], 0.62f to colors[2], 1f to colors[3],
-    startX = left, endX = right,
-)
+/** Gradiente horizontal entre x0 y x1 (unidades del viewBox) con paradas (posición, color). */
+private fun hGrad(x0: Float, x1: Float, vararg stops: Pair<Float, Color>) =
+    Brush.horizontalGradient(*stops, startX = x0, endX = x1)
+
+private fun c(hex: Long) = Color(hex)
 
 /**
- * Dibuja un instrumento. [tip] es el color de la herramienta; [lift] (0..1) intensifica la sombra
- * cuando el instrumento está elegido.
+ * Dibuja un instrumento. [tip] es el color de la herramienta (se usa sin transparencia);
+ * [lift] (0..1) pasa de la sombra de reposo a la de la herramienta elegida
+ * (drop-shadow 0 3 5 / .10 → 0 10 12 / .22).
  */
 @Composable
 fun ToolSprite(tool: ShelfTool, tip: Color, lift: Float, modifier: Modifier = Modifier) {
+    val ink = tip.copy(alpha = 1f)
     Canvas(modifier) {
-        drawShadow(tool, lift)
-        when (tool) {
-            ShelfTool.FOUNTAIN -> drawFountain(tip)
-            ShelfTool.PENCIL -> drawPencil(tip)
-            ShelfTool.BALLPOINT -> drawBallpoint(tip)
-            ShelfTool.HIGHLIGHTER -> drawHighlighter(tip)
-            ShelfTool.ERASER -> drawEraser()
-            ShelfTool.RULER -> drawRuler()
+        // Como un SVG con preserveAspectRatio xMidYMid: escala uniforme y centrado.
+        val s = minOf(size.width / VB_W, size.height / VB_H)
+        val dx = (size.width - VB_W * s) / 2f
+        val dy = (size.height - VB_H * s) / 2f
+        withTransform({
+            translate(dx, dy)
+            scale(s, s, Offset.Zero)
+        }) {
+            val narrow = tool == ShelfTool.PENCIL || tool == ShelfTool.BALLPOINT
+            translate(if (narrow) 2f else 0f, 0f) {
+                drawSilhouetteShadow(silhouette(tool), lift, s)
+                when (tool) {
+                    ShelfTool.FOUNTAIN -> drawFountain(ink)
+                    ShelfTool.PENCIL -> drawPencil(ink)
+                    ShelfTool.BALLPOINT -> drawBallpoint(ink)
+                    ShelfTool.HIGHLIGHTER -> drawHighlighter(ink)
+                    ShelfTool.ERASER -> drawEraser()
+                    ShelfTool.RULER -> drawRuler()
+                }
+            }
         }
     }
 }
 
-private fun bodyWidth(tool: ShelfTool, w: Float) = w * when (tool) {
-    ShelfTool.FOUNTAIN -> 0.46f
-    ShelfTool.PENCIL -> 0.44f
-    ShelfTool.BALLPOINT -> 0.42f
-    ShelfTool.HIGHLIGHTER -> 0.52f
-    ShelfTool.ERASER -> 0.56f
-    ShelfTool.RULER -> 0.40f
+/** Contorno aproximado de cada instrumento (para su sombra), en unidades del viewBox. */
+private fun silhouette(tool: ShelfTool): Path = Path().apply {
+    when (tool) {
+        ShelfTool.FOUNTAIN -> { moveTo(18f, 2f); lineTo(25f, 24f); lineTo(26f, 68f); lineTo(10f, 68f); lineTo(11f, 24f); close() }
+        ShelfTool.PENCIL -> { moveTo(16f, 4f); lineTo(22f, 22f); lineTo(22f, 68f); lineTo(10f, 68f); lineTo(10f, 22f); close() }
+        ShelfTool.BALLPOINT -> { moveTo(16f, 4f); lineTo(21f, 21f); lineTo(21.5f, 68f); lineTo(10.5f, 68f); lineTo(11f, 21f); close() }
+        ShelfTool.HIGHLIGHTER -> {
+            moveTo(14f, 6f); lineTo(22f, 3f); lineTo(22f, 15f); lineTo(26.5f, 23f); lineTo(26.5f, 68f)
+            lineTo(9.5f, 68f); lineTo(9.5f, 23f); lineTo(14f, 15f); close()
+        }
+        ShelfTool.ERASER -> {
+            moveTo(10f, 10f); cubicTo(10f, 7.5f, 12f, 6f, 18f, 6f); cubicTo(24f, 6f, 26f, 7.5f, 26f, 10f)
+            lineTo(26.5f, 68f); lineTo(9.5f, 68f); close()
+        }
+        ShelfTool.RULER -> addRect(androidx.compose.ui.geometry.Rect(8f, 6f, 28f, 68f))
+    }
 }
 
-/** Sombra suave (dos capas desplazadas) a la derecha y abajo del cuerpo. */
-private fun DrawScope.drawShadow(tool: ShelfTool, lift: Float) {
-    val bw = bodyWidth(tool, size.width)
-    val left = (size.width - bw) / 2f
-    val top = size.height * 0.22f
-    val base = 0.10f + 0.14f * lift
-    val dx = 2.dp.toPx() + 2.dp.toPx() * lift
-    val dy = 3.dp.toPx() + 3.dp.toPx() * lift
-    val r = CornerRadius(bw / 2f, bw / 2f)
-    drawRoundRect(Color.Black.copy(alpha = base * 0.5f), Offset(left + dx * 1.6f, top + dy * 1.6f), Size(bw + 2.dp.toPx(), size.height), r)
-    drawRoundRect(Color.Black.copy(alpha = base), Offset(left + dx, top + dy), Size(bw, size.height), r)
+/**
+ * Sombra de la silueta (filter: drop-shadow del diseño) en el tono rgba(28, 28, 24, a).
+ * Usa sombras de Paint (Android 9+ con aceleración por hardware); antes no se dibuja.
+ */
+private fun DrawScope.drawSilhouetteShadow(path: Path, lift: Float, scale: Float) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    val y = (3f + 7f * lift).dp.toPx() / scale
+    val blur = (5f + 7f * lift).dp.toPx() / scale
+    val alpha = 0.10f + 0.12f * lift
+    drawIntoCanvas { canvas ->
+        val nc = canvas.nativeCanvas
+        val ap = path.asAndroidPath()
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.BLACK
+            setShadowLayer(blur * 0.866f, 0f, y, Color(28, 28, 24).copy(alpha = alpha).toArgb())
+        }
+        nc.save()
+        nc.clipOutPath(ap) // como drop-shadow: la sombra no se ve a través del instrumento
+        nc.drawPath(ap, paint)
+        nc.restore()
+    }
 }
+
+private fun DrawScope.specular(x0: Float, y0: Float, x1: Float, y1: Float, alpha: Float, width: Float) =
+    drawLine(Color.White.copy(alpha = alpha), Offset(x0, y0), Offset(x1, y1), strokeWidth = width)
+
+// ------------------------------------------------------------------ pluma
 
 private fun DrawScope.drawFountain(ink: Color) {
-    val w = size.width
-    val h = size.height
-    val cx = w / 2f
-    val bw = bodyWidth(ShelfTool.FOUNTAIN, w)
-    val l = cx - bw / 2f
-    val r = cx + bw / 2f
-    // Cuerpo blanco.
-    drawRoundRect(cylinder(WhitePlastic, l, r), Offset(l, h * 0.41f), Size(bw, h), CornerRadius(bw * 0.18f))
-    // Anillo de color (muestra la tinta) y anillo dorado.
-    drawRect(cylinder(Gold, l, r), Offset(l, h * 0.405f), Size(bw, h * 0.016f))
-    drawRect(ink, Offset(l, h * 0.56f), Size(bw, h * 0.022f))
-    // Sección de agarre oscura.
-    val gw = bw * 0.86f
-    drawRoundRect(cylinder(DarkPlastic, cx - gw / 2, cx + gw / 2), Offset(cx - gw / 2, h * 0.27f), Size(gw, h * 0.14f), CornerRadius(gw * 0.12f))
-    // Plumín plateado con la punta del color de la tinta.
-    val nib = Path().apply {
-        moveTo(cx, h * 0.01f)
-        cubicTo(cx + bw * 0.12f, h * 0.08f, cx + bw * 0.40f, h * 0.17f, cx + bw * 0.38f, h * 0.28f)
-        lineTo(cx - bw * 0.38f, h * 0.28f)
-        cubicTo(cx - bw * 0.40f, h * 0.17f, cx - bw * 0.12f, h * 0.08f, cx, h * 0.01f)
-        close()
-    }
-    drawPath(nib, cylinder(Metal, cx - bw * 0.4f, cx + bw * 0.4f))
-    val tipPath = Path().apply {
-        moveTo(cx, h * 0.01f)
-        lineTo(cx + bw * 0.09f, h * 0.06f)
-        lineTo(cx - bw * 0.09f, h * 0.06f)
-        close()
-    }
-    drawPath(tipPath, ink)
-    drawLine(Color(0xFF55575C), Offset(cx, h * 0.04f), Offset(cx, h * 0.17f), strokeWidth = 0.8.dp.toPx())
-    drawCircle(Color(0xFF55575C), radius = bw * 0.06f, center = Offset(cx, h * 0.18f))
-    drawPath(nib, Color(0x33000000), style = Stroke(0.6.dp.toPx()))
+    val body = hGrad(10f, 26f, 0f to c(0xFF27272A), 0.35f to c(0xFF52525B), 0.70f to c(0xFF18181B), 1f to c(0xFF09090B))
+    val gold = hGrad(12f, 24f, 0f to c(0xFFD4AF37), 0.45f to c(0xFFFDE68A), 1f to c(0xFFB45309))
+    // Plumín dorado, con el lado derecho en sombra.
+    val nib = Path().apply { moveTo(18f, 2f); lineTo(24f, 18f); lineTo(12f, 18f); close() }
+    drawPath(nib, gold)
+    drawPath(Path().apply { moveTo(18f, 2f); lineTo(24f, 18f); lineTo(21.5f, 18f); close() }, Color.Black.copy(alpha = 0.10f))
+    drawPath(nib, c(0xFF92400E), style = Stroke(0.6f))
+    // Hendidura y respiradero con la tinta actual.
+    drawLine(c(0xFF1A1917), Offset(18f, 2f), Offset(18f, 11f), strokeWidth = 0.9f)
+    drawCircle(ink, radius = 1.2f, center = Offset(18f, 11.5f))
+    drawCircle(Color.White.copy(alpha = 0.35f), radius = 0.4f, center = Offset(17.6f, 11.1f))
+    // Collar de agarre.
+    drawRoundRect(c(0xFF18181B), Offset(11.5f, 18f), Size(13f, 6f), CornerRadius(1.5f))
+    specular(13.5f, 18.6f, 13.5f, 23.4f, 0.18f, 0.9f)
+    // Anillo indicador de tinta.
+    drawRoundRect(ink, Offset(11f, 24f), Size(14f, 3.5f), CornerRadius(1f))
+    drawRoundRect(
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent), startY = 24f, endY = 27.5f),
+        Offset(11f, 24f), Size(14f, 3.5f), CornerRadius(1f),
+    )
+    // Cañón con brillo especular y clip dorado.
+    drawPath(Path().apply { moveTo(11f, 27.5f); lineTo(25f, 27.5f); lineTo(26f, 68f); lineTo(10f, 68f); close() }, body)
+    specular(14.5f, 28f, 14.2f, 68f, 0.22f, 1.4f)
+    specular(22.8f, 28f, 23.4f, 68f, 0.06f, 0.6f)
+    drawRoundRect(gold, Offset(20.6f, 30f), Size(1.6f, 22f), CornerRadius(0.8f))
 }
 
-private fun DrawScope.drawPencil(ink: Color) {
-    val w = size.width
-    val h = size.height
-    val cx = w / 2f
-    val bw = bodyWidth(ShelfTool.PENCIL, w)
-    val l = cx - bw / 2f
-    // Cuerpo hexagonal: tres caras visibles.
-    val third = bw / 3f
-    val faceTop = h * 0.27f
-    drawRect(Color(0xFF2B2C30), Offset(l, faceTop), Size(third, h))
-    drawRect(Color(0xFF4B4C52), Offset(l + third, faceTop), Size(third, h))
-    drawRect(Color(0xFF38393E), Offset(l + 2 * third, faceTop), Size(third, h))
-    drawRect(Color(0x26FFFFFF), Offset(l + third + third * 0.15f, faceTop), Size(third * 0.25f, h))
-    // Madera afilada (cono) con borde ondulado arriba de las caras.
-    val cone = Path().apply {
-        moveTo(cx - bw * 0.16f, h * 0.10f)
-        lineTo(cx + bw * 0.16f, h * 0.10f)
-        lineTo(cx + bw / 2f, faceTop + h * 0.01f)
-        quadraticTo(cx + bw / 3f, faceTop - h * 0.02f, cx + bw / 6f, faceTop + h * 0.01f)
-        quadraticTo(cx, faceTop - h * 0.02f, cx - bw / 6f, faceTop + h * 0.01f)
-        quadraticTo(cx - bw / 3f, faceTop - h * 0.02f, cx - bw / 2f, faceTop + h * 0.01f)
-        close()
-    }
-    drawPath(cone, cylinder(Wood, l, l + bw))
+// ------------------------------------------------------------------ lápiz
+
+private fun DrawScope.drawPencil(lead: Color) {
+    val wood = hGrad(10f, 22f, 0f to c(0xFFE7C697), 0.5f to c(0xFFF5DFBA), 1f to c(0xFFC89F68))
+    val body = hGrad(10f, 22f, 0f to c(0xFF6B7280), 0.4f to c(0xFF9CA3AF), 1f to c(0xFF4B5563))
+    // Madera afilada con vetas.
+    drawPath(Path().apply { moveTo(13.5f, 11f); lineTo(18.5f, 11f); lineTo(22f, 22f); lineTo(10f, 22f); close() }, wood)
+    drawLine(c(0x80C89F68), Offset(15f, 12f), Offset(13.2f, 21.5f), strokeWidth = 0.4f)
+    drawLine(c(0x66C89F68), Offset(17.2f, 12f), Offset(19.4f, 21.5f), strokeWidth = 0.4f)
     // Mina del color del lápiz.
-    val lead = Path().apply {
-        moveTo(cx, h * 0.015f)
-        lineTo(cx + bw * 0.17f, h * 0.11f)
-        lineTo(cx - bw * 0.17f, h * 0.11f)
-        close()
+    drawPath(Path().apply { moveTo(16f, 4f); lineTo(18.5f, 11f); lineTo(13.5f, 11f); close() }, lead)
+    drawPath(Path().apply { moveTo(16f, 4f); lineTo(16.9f, 11f); lineTo(13.5f, 11f); close() }, Color.White.copy(alpha = 0.18f))
+    // Cuerpo hexagonal con borde ondulado donde termina la pintura.
+    drawRect(body, Offset(10f, 23f), Size(12f, 45f))
+    val wave = Path().apply {
+        moveTo(10f, 22.6f)
+        quadraticTo(12f, 21.2f, 14f, 22.6f); quadraticTo(16f, 21.2f, 18f, 22.6f); quadraticTo(20f, 21.2f, 22f, 22.6f)
+        lineTo(22f, 24f); lineTo(10f, 24f); close()
     }
-    drawPath(lead, ink)
-    drawPath(lead, Brush.horizontalGradient(listOf(Color(0x33FFFFFF), Color.Transparent), startX = cx - bw * 0.17f, endX = cx))
+    drawPath(wave, body)
+    drawLine(Color.White.copy(alpha = 0.25f), Offset(14f, 22.5f), Offset(14f, 68f), strokeWidth = 1f)
+    drawLine(Color.Black.copy(alpha = 0.12f), Offset(18f, 22.5f), Offset(18f, 68f), strokeWidth = 1f)
 }
+
+// ------------------------------------------------------------------ bolígrafo
 
 private fun DrawScope.drawBallpoint(ink: Color) {
-    val w = size.width
-    val h = size.height
-    val cx = w / 2f
-    val bw = bodyWidth(ShelfTool.BALLPOINT, w)
-    val l = cx - bw / 2f
-    val r = cx + bw / 2f
-    // Cuerpo blanco con banda del color de la tinta.
-    drawRoundRect(cylinder(WhitePlastic, l, r), Offset(l, h * 0.30f), Size(bw, h), CornerRadius(bw * 0.2f))
-    drawRect(ink, Offset(l, h * 0.43f), Size(bw, h * 0.032f))
-    drawRect(Color(0x22FFFFFF), Offset(l, h * 0.43f), Size(bw * 0.45f, h * 0.012f))
-    // Cono de agarre blanco y punta metálica.
-    val grip = Path().apply {
-        moveTo(cx - bw * 0.22f, h * 0.17f)
-        lineTo(cx + bw * 0.22f, h * 0.17f)
-        lineTo(r, h * 0.305f)
-        lineTo(l, h * 0.305f)
-        close()
-    }
-    drawPath(grip, cylinder(WhitePlastic, l, r))
-    val metal = Path().apply {
-        moveTo(cx - bw * 0.05f, h * 0.045f)
-        lineTo(cx + bw * 0.05f, h * 0.045f)
-        lineTo(cx + bw * 0.22f, h * 0.175f)
-        lineTo(cx - bw * 0.22f, h * 0.175f)
-        close()
-    }
-    drawPath(metal, cylinder(Metal, cx - bw * 0.22f, cx + bw * 0.22f))
+    val body = hGrad(10.5f, 21.5f, 0f to c(0xFFCBD5E1), 0.4f to c(0xFFF8FAFC), 1f to c(0xFF94A3B8))
+    // Cono de la punta.
+    val cone = Path().apply { moveTo(14.5f, 6.5f); lineTo(17.5f, 6.5f); lineTo(20.5f, 21f); lineTo(11.5f, 21f); close() }
+    drawPath(cone, hGrad(11.5f, 20.5f, 0f to c(0xFFE2E8F0), 0.45f to Color.White, 1f to c(0xFFCBD5E1)))
+    drawPath(cone, c(0xFF94A3B8), style = Stroke(0.5f))
     // Bolita con la tinta.
-    drawCircle(ink, radius = bw * 0.075f, center = Offset(cx, h * 0.04f))
+    drawCircle(ink, radius = 1.4f, center = Offset(16f, 5.5f))
+    drawCircle(Color.White.copy(alpha = 0.45f), radius = 0.45f, center = Offset(15.5f, 5f))
+    // Cuello del color de la tinta.
+    drawRoundRect(ink, Offset(11f, 21f), Size(10f, 3.5f), CornerRadius(1f))
+    drawRoundRect(
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.Transparent), startY = 21f, endY = 24.5f),
+        Offset(11f, 21f), Size(10f, 3.5f), CornerRadius(1f),
+    )
+    // Cañón plateado y clip.
+    drawRoundRect(body, Offset(10.5f, 24.5f), Size(11f, 43.5f), CornerRadius(1f))
+    specular(13.2f, 25f, 13.2f, 68f, 0.35f, 0.9f)
+    drawRoundRect(c(0xFF94A3B8), Offset(18.6f, 27f), Size(1.4f, 18f), CornerRadius(0.7f))
 }
+
+// ------------------------------------------------------------------ destacador
 
 private fun DrawScope.drawHighlighter(ink: Color) {
-    val w = size.width
-    val h = size.height
-    val cx = w / 2f
-    val bw = bodyWidth(ShelfTool.HIGHLIGHTER, w)
-    val l = cx - bw / 2f
-    val r = cx + bw / 2f
-    val opaque = ink.copy(alpha = 1f)
-    // Cuerpo blanco con un punto del color.
-    drawRoundRect(cylinder(WhitePlastic, l, r), Offset(l, h * 0.27f), Size(bw, h), CornerRadius(bw * 0.16f))
-    drawCircle(opaque, radius = bw * 0.13f, center = Offset(cx, h * 0.45f))
-    // Collar translúcido teñido.
-    val cw = bw * 0.80f
-    drawRoundRect(Color.White, Offset(cx - cw / 2, h * 0.12f), Size(cw, h * 0.16f), CornerRadius(cw * 0.12f))
-    drawRoundRect(opaque.copy(alpha = 0.38f), Offset(cx - cw / 2, h * 0.12f), Size(cw, h * 0.16f), CornerRadius(cw * 0.12f))
-    drawRoundRect(cylinder(listOf(Color(0x33000000), Color(0x66FFFFFF), Color(0x11FFFFFF), Color(0x33000000)), cx - cw / 2, cx + cw / 2),
-        Offset(cx - cw / 2, h * 0.12f), Size(cw, h * 0.16f), CornerRadius(cw * 0.12f))
-    // Punta biselada (plana) del color.
-    val tw = bw * 0.52f
-    val tipPath = Path().apply {
-        moveTo(cx - tw / 2, h * 0.075f)
-        lineTo(cx + tw / 2, h * 0.025f)
-        lineTo(cx + tw / 2, h * 0.125f)
-        lineTo(cx - tw / 2, h * 0.125f)
-        close()
-    }
-    drawPath(tipPath, opaque)
-    drawPath(tipPath, Brush.horizontalGradient(listOf(Color(0x40FFFFFF), Color(0x00FFFFFF), Color(0x26000000)), startX = cx - tw / 2, endX = cx + tw / 2))
+    val body = hGrad(9.5f, 26.5f, 0f to c(0xFFE5E7EB), 0.35f to Color.White, 1f to c(0xFFD1D5DB))
+    val light = lerp(ink, Color.White, 0.30f)
+    // Punta biselada de fieltro.
+    val tipPath = Path().apply { moveTo(14f, 6f); lineTo(22f, 3f); lineTo(22f, 15f); lineTo(14f, 15f); close() }
+    drawPath(tipPath, ink)
+    drawPath(tipPath, hGrad(14f, 22f, 0f to Color.White.copy(alpha = 0.25f), 0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.10f)))
+    drawPath(tipPath, lerp(ink, Color.Black, 0.12f), style = Stroke(0.5f))
+    // Collar (tono más claro de la tinta).
+    drawPath(Path().apply { moveTo(12f, 15f); lineTo(24f, 15f); lineTo(26f, 23f); lineTo(10f, 23f); close() }, light)
+    drawPath(Path().apply { moveTo(12f, 15f); lineTo(14.5f, 15f); lineTo(13f, 23f); lineTo(10f, 23f); close() }, Color.White.copy(alpha = 0.25f))
+    // Cuerpo ancho y banda de color.
+    drawRoundRect(body, Offset(9.5f, 23f), Size(17f, 45f), CornerRadius(2f))
+    drawRoundRect(ink, Offset(11.5f, 29f), Size(13f, 3f), CornerRadius(1.5f))
+    specular(12.6f, 33.5f, 12.6f, 68f, 0.55f, 1.1f)
 }
+
+// ------------------------------------------------------------------ borrador
 
 private fun DrawScope.drawEraser() {
-    val w = size.width
-    val h = size.height
-    val cx = w / 2f
-    val bw = bodyWidth(ShelfTool.ERASER, w)
-    val l = cx - bw / 2f
-    val r = cx + bw / 2f
-    // Goma blanca con la parte de arriba gastada (redondeada).
-    drawRoundRect(cylinder(listOf(Color(0xFFD9D7D3), Color(0xFFFFFFFF), Color(0xFFF4F3F1), Color(0xFFCDCAC5)), l, r),
-        Offset(l, h * 0.06f), Size(bw, h), CornerRadius(bw * 0.22f))
-    // Funda de cartón gris claro.
-    drawRect(cylinder(listOf(Color(0xFFC6C8CD), Color(0xFFEDEEF1), Color(0xFFDDDFE3), Color(0xFFBFC1C6)), l, r), Offset(l, h * 0.30f), Size(bw, h))
-    drawLine(Color(0x22000000), Offset(l, h * 0.30f), Offset(r, h * 0.30f), strokeWidth = 0.8.dp.toPx())
-    drawRect(Color(0xFF9EA1A8), Offset(cx - bw * 0.18f, h * 0.38f), Size(bw * 0.36f, h * 0.012f))
+    // Goma blanca biselada.
+    val rubber = Path().apply {
+        moveTo(10f, 10f); cubicTo(10f, 7.5f, 12f, 6f, 18f, 6f); cubicTo(24f, 6f, 26f, 7.5f, 26f, 10f)
+        lineTo(26f, 25f); lineTo(10f, 25f); close()
+    }
+    drawPath(rubber, hGrad(10f, 26f, 0f to c(0xFFE5E7EB), 0.35f to c(0xFFF9FAFB), 1f to c(0xFFE5E7EB)))
+    drawPath(rubber, c(0xFFD1D5DB), style = Stroke(0.7f))
+    drawLine(c(0xB3D1D5DB), Offset(13f, 9f), Offset(16.5f, 8.2f), strokeWidth = 0.5f)
+    // Funda terracota.
+    drawRoundRect(
+        hGrad(9.5f, 26.5f, 0f to c(0xFFD06A50), 0.4f to c(0xFFE88B71), 1f to c(0xFFC4604A)),
+        Offset(9.5f, 25f), Size(17f, 43f), CornerRadius(2f),
+    )
+    drawRect(c(0xFFF4A28C), Offset(9.5f, 25f), Size(17f, 5f))
+    drawLine(Color.Black.copy(alpha = 0.10f), Offset(9.5f, 30f), Offset(26.5f, 30f), strokeWidth = 0.5f)
+    specular(12.8f, 31f, 12.8f, 68f, 0.18f, 1f)
 }
 
+// ------------------------------------------------------------------ regla
+
 private fun DrawScope.drawRuler() {
-    val w = size.width
-    val h = size.height
-    val cx = w / 2f
-    val bw = bodyWidth(ShelfTool.RULER, w)
-    val l = cx - bw / 2f
-    val r = cx + bw / 2f
-    val top = h * 0.03f
-    val shape = CornerRadius(2.dp.toPx())
-    drawRoundRect(cylinder(listOf(Color(0xFFE4E6EA), Color(0xFFFFFFFF), Color(0xFFF5F6F8), Color(0xFFDCDEE2)), l, r), Offset(l, top), Size(bw, h), shape)
-    drawRoundRect(Color(0x26000000), Offset(l, top), Size(bw, h), shape, style = Stroke(0.6.dp.toPx()))
-    // Marcas en el borde derecho: largas cada 5.
-    val step = h * 0.034f
-    var y = top + step
-    var i = 1
-    val tick = lerp(Color(0xFF8E9096), Color(0xFF5C5E64), 0.4f)
-    while (y < h) {
-        val len = if (i % 5 == 0) bw * 0.5f else bw * 0.26f
-        drawLine(tick, Offset(r - len, y), Offset(r, y), strokeWidth = 0.8.dp.toPx())
-        y += step
-        i++
+    // Regla acrílica translúcida con reflejo.
+    drawRoundRect(c(0xD9E2E8F0), Offset(8f, 6f), Size(20f, 62f), CornerRadius(2f))
+    drawRoundRect(
+        hGrad(8f, 28f, 0f to Color.White.copy(alpha = 0f), 0.3f to Color.White.copy(alpha = 0.45f), 1f to Color.White.copy(alpha = 0f)),
+        Offset(8f, 6f), Size(20f, 62f), CornerRadius(2f),
+    )
+    drawRoundRect(c(0xFF94A3B8), Offset(8f, 6f), Size(20f, 62f), CornerRadius(2f), style = Stroke(0.8f))
+    // Marcas: largas y cortas alternadas cada 4 unidades (como el diseño), hasta abajo.
+    var y = 12f
+    var long = true
+    while (y < 68f) {
+        if (long) {
+            drawLine(c(0xFF475569), Offset(8f, y), Offset(15f, y), strokeWidth = 1f)
+            drawCircle(c(0xFF64748B), radius = 0.55f, center = Offset(18f, y))
+        } else {
+            drawLine(c(0xFF64748B), Offset(8f, y), Offset(12f, y), strokeWidth = 0.8f)
+        }
+        y += 4f
+        long = !long
     }
 }

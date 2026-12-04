@@ -31,6 +31,7 @@ fun LineOptionsPanel(
     onPinFavorite: (Int) -> Unit,
     onStyleChange: (LineStyle) -> Unit,
     modifier: Modifier = Modifier,
+    onAddFavorite: (() -> Unit)? = null,
 ) {
     StyleOptionsPanel(
         title = "Línea divisoria",
@@ -42,6 +43,7 @@ fun LineOptionsPanel(
         onWidthChange = onWidthChange,
         onColorChange = onColorChange,
         onPinFavorite = onPinFavorite,
+        onAddFavorite = onAddFavorite,
         modifier = modifier,
     ) {
         Text("Estilo", style = MaterialTheme.typography.labelLarge)

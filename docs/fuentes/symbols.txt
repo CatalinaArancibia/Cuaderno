@@ -1,15 +1,16 @@
 arrow_back undo redo search close add more_vert more_horiz expand_more expand_less chevron_left chevron_right
-picture_as_pdf create_new_folder folder folder_open settings palette lasso_select text_fields title image
 auto_fix_high auto_awesome straighten zoom_in horizontal_rule shapes interests category bookmark bookmarks
-grid_view menu_book visibility visibility_off delete content_copy content_cut content_paste check star link
-mic stop play_arrow pause ios_share download upload backup restore ink_eraser ink_highlighter ink_pen edit
-stylus keyboard_arrow_up keyboard_arrow_down push_pin fullscreen fullscreen_exit view_sidebar dock_to_left
-tune dark_mode light_mode toc description document_scanner emoji_emotions music_note handyman apps widgets
-highlight flare bolt select texture format_color_fill layers note_add post_add library_add drive_file_move
-file_copy info help sell label lock open_in_new swap_vert swap_horiz rotate_right format_size font_download
 brush colorize filter_list sort sticky_note_2 dashboard_customize bug_report keyboard history
 cleaning_services rectangle circle change_history north_east draw gesture vertical_align_top unfold_less
-unfold_more drag_indicator drag_handle check_circle radio_button_unchecked show_chart pinch tab
+file_copy info help sell label lock open_in_new swap_vert swap_horiz rotate_right format_size font_download
+grid_view
+grid_view menu_book visibility visibility_off delete content_copy content_cut content_paste check star link
+highlight flare bolt select texture format_color_fill layers note_add post_add library_add drive_file_move
+mic stop play_arrow pause ios_share download upload backup restore ink_eraser ink_highlighter ink_pen edit
+picture_as_pdf create_new_folder folder folder_open settings palette lasso_select text_fields title image
+refresh
+stylus keyboard_arrow_up keyboard_arrow_down push_pin fullscreen fullscreen_exit view_sidebar dock_to_left
 stylus_laser_pointer shape_line shape_recognition magnification_large top_panel_open left_panel_open keyboard_double_arrow_up keyboard_double_arrow_left text_fields_alt pinch_zoom_out
 swipe_vertical
-refresh
+tune dark_mode light_mode toc description document_scanner emoji_emotions music_note handyman apps widgets
+unfold_more drag_indicator drag_handle check_circle radio_button_unchecked show_chart pinch tab

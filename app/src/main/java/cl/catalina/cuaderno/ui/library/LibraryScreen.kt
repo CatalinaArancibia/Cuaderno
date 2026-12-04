@@ -150,7 +150,7 @@ fun LibraryScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize().paperBackground(dots)) {
         val wide = maxWidth > 700.dp
-        val side = if (wide) Spacing.xxl else Spacing.xl
+        val side = if (wide) Spacing.xl else Spacing.l
         if (state.loaded && state.groups.isEmpty() && !(searching && (content.results.isNotEmpty() || content.searching))) {
             Box(Modifier.fillMaxSize().padding(horizontal = side), contentAlignment = Alignment.Center) {
                 Text(
@@ -169,7 +169,7 @@ fun LibraryScreen(
             columns = GridCells.Adaptive(if (wide) 168.dp else 150.dp),
             contentPadding = PaddingValues(start = side, end = side, top = topInset, bottom = insets.calculateBottomPadding() + 120.dp),
             horizontalArrangement = Arrangement.spacedBy(if (wide) 36.dp else 28.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.xxl),
+            verticalArrangement = Arrangement.spacedBy(Spacing.xl),
             modifier = Modifier.fillMaxSize().haze(haze),
         ) {
             item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
@@ -178,7 +178,7 @@ fun LibraryScreen(
                 }
             }
             // Hueco donde se dibuja el buscador (que flota encima).
-            item(key = "search-space", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(SearchRowHeight - Spacing.xxl)) }
+            item(key = "search-space", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(SearchRowHeight - Spacing.xl)) }
             if (searching) contentResults(content, state.query, onOpenSearchResult, vm::downloadModel)
             for (group in state.groups) {
                 if (!group.visible) continue
@@ -206,7 +206,7 @@ fun LibraryScreen(
                                 "Sin cuadernos todavía",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = c.inkFaint,
-                                modifier = Modifier.animateItem().padding(start = (group.depth * 24).dp + Spacing.xxxl),
+                                modifier = Modifier.animateItem().padding(start = (group.depth * 24).dp + Spacing.xxl),
                             )
                         }
                     }
@@ -269,10 +269,10 @@ fun LibraryScreen(
             symbol = Sym.add,
             haze = haze,
             height = Sizes.fabHeight,
-            elevation = Shadows.glassRaised,
+            elevation = Shadows.popover,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = side, bottom = insets.calculateBottomPadding() + Spacing.xl),
+                .padding(end = side, bottom = insets.calculateBottomPadding() + Spacing.l),
         )
     }
 
@@ -401,7 +401,7 @@ private fun SearchPill(query: String, onQueryChange: (String) -> Unit, haze: Haz
         modifier = modifier
             .height(Sizes.searchHeight)
             .glass(CircleShape, haze)
-            .padding(start = Spacing.l, end = Spacing.xs),
+            .padding(start = Spacing.m, end = Spacing.xs),
     ) {
         SymbolIcon(Sym.search, null, tint = c.inkMuted)
         Spacer(Modifier.width(Spacing.m))
@@ -419,7 +419,7 @@ private fun SearchPill(query: String, onQueryChange: (String) -> Unit, haze: Haz
             )
         }
         if (query.isNotEmpty()) {
-            GlassIconButton(Sym.close, "Limpiar búsqueda", { onQueryChange("") }, size = Sizes.iconButtonSmall, elevation = 0.dp, iconSize = Sizes.iconSmall)
+            GlassIconButton(Sym.close, "Limpiar búsqueda", { onQueryChange("") }, size = Sizes.iconButtonSmall, elevation = Shadows.none, iconSize = Sizes.iconSmall)
         } else {
             Spacer(Modifier.width(Spacing.m))
         }
@@ -448,7 +448,7 @@ private fun CategoryHeader(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = Spacing.l, start = (group.depth * 24).dp)
+            .padding(top = Spacing.m, start = (group.depth * 24).dp)
             .clip(RoundedCornerShape(Radii.small))
             .clickable(onClick = onToggle)
             .padding(vertical = Spacing.xs),
@@ -591,9 +591,9 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.contentResults(
             Modifier
                 .fillMaxWidth()
                 .widthIn(max = 720.dp)
-                .glass(RoundedCornerShape(Radii.card), elevation = Shadows.card)
+                .glass(RoundedCornerShape(Radii.card), elevation = Shadows.button)
                 .clickable { onOpen(r.notebookId, r.pageId, query) }
-                .padding(horizontal = Spacing.l, vertical = Spacing.m),
+                .padding(horizontal = Spacing.m, vertical = Spacing.m),
         ) {
             Text("${r.notebookName} · página ${r.pageNumber}", style = MaterialTheme.typography.labelLarge, color = c.accent)
             Text(r.snippet, style = MaterialTheme.typography.bodyMedium, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)

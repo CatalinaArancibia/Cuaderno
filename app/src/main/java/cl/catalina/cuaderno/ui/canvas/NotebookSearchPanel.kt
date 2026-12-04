@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.Shadows
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -63,7 +64,7 @@ fun NotebookSearchPanel(
         Column(Modifier.padding(Spacing.m)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Buscar en este cuaderno", style = MaterialTheme.typography.titleMedium, color = c.ink, modifier = Modifier.weight(1f))
-                GlassIconButton(Sym.close, "Cerrar", onClose, elevation = 0.dp)
+                GlassIconButton(Sym.close, "Cerrar", onClose, elevation = Shadows.none)
             }
             OutlinedTextField(
                 value = query,

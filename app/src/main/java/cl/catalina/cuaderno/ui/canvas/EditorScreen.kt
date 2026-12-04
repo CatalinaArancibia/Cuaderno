@@ -473,6 +473,7 @@ fun EditorScreen(
                         onWidthChange = vm::setWidth,
                         onColorChange = vm::setColor,
                         onPinFavorite = vm::pinFavorite,
+                        onAddFavorite = vm::addFavorite,
                         onStyleChange = vm::setLineStyle,
                     )
                     tools.selection == ToolSelection.TAPE -> StyleOptionsPanel(
@@ -485,6 +486,7 @@ fun EditorScreen(
                         onWidthChange = vm::setWidth,
                         onColorChange = vm::setColor,
                         onPinFavorite = vm::pinFavorite,
+                        onAddFavorite = vm::addFavorite,
                     ) {
                         Text(
                             "Arrastra sobre lo que quieras tapar. Toca una tira (con el dedo o con esta herramienta) para verla u ocultarla.",
@@ -504,6 +506,8 @@ fun EditorScreen(
                         onColorChange = vm::setColor,
                         onPinFavorite = vm::pinFavorite,
                         onNibAngleChange = vm::setNibAngle,
+                        onOpacityChange = vm::setOpacity,
+                        onAddFavorite = vm::addFavorite,
                     )
                     else -> LaunchedEffect(Unit) { panel = ShelfPanel.NONE }
                 }
@@ -824,27 +828,44 @@ private fun PageBar(
     )
     val regions = LocalGlassRegions.current
     val shape = RoundedCornerShape(cl.catalina.cuaderno.ui.theme.Radii.bar)
+    // Píldora de vidrio de 44 dp (como el diseño): íconos de 18 dp con zona táctil de 44 dp,
+    // así el espacio visible entre ellos queda en ~16 dp sin agregar separación.
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .graphicsLayer { this.alpha = alpha }
             .then(if (regions != null && !dimmed) Modifier.glassRegion(regions, "paginas", cl.catalina.cuaderno.ui.theme.Radii.bar) else Modifier)
-            .glass(shape)
+            .glass(shape, elevation = cl.catalina.cuaderno.ui.theme.Shadows.bar)
+            .height(cl.catalina.cuaderno.ui.theme.Sizes.touch)
             .padding(horizontal = cl.catalina.cuaderno.ui.theme.Spacing.xs),
     ) {
-        ShelfButton(Sym.chevronLeft, "Página anterior", false, onPrevious, enabled = pageIndex > 0)
+        PageBarButton(Sym.chevronLeft, "Página anterior", pageIndex > 0, onPrevious)
         Text(
             if (pageCount == 0) "…" else "${pageIndex + 1} / $pageCount",
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             color = c.ink,
             modifier = Modifier
                 .clip(RoundedCornerShape(cl.catalina.cuaderno.ui.theme.Radii.small))
                 .clickable(onClickLabel = "Ver miniaturas", onClick = onOpenPages)
-                .padding(horizontal = cl.catalina.cuaderno.ui.theme.Spacing.s, vertical = cl.catalina.cuaderno.ui.theme.Spacing.m),
+                .padding(horizontal = cl.catalina.cuaderno.ui.theme.Spacing.xs, vertical = cl.catalina.cuaderno.ui.theme.Spacing.s),
         )
-        ShelfButton(Sym.chevronRight, "Página siguiente", false, onNext, enabled = pageIndex < pageCount - 1)
-        Box(Modifier.height(24.dp).width(cl.catalina.cuaderno.ui.theme.Sizes.border).background(c.glassEdgeBottom))
-        ShelfButton(Sym.add, "Agregar página", false, onAddPage)
+        PageBarButton(Sym.chevronRight, "Página siguiente", pageIndex < pageCount - 1, onNext)
+        Box(Modifier.height(16.dp).width(cl.catalina.cuaderno.ui.theme.Sizes.border).background(cl.catalina.cuaderno.ui.theme.Palette.inkLine(0.15f)))
+        PageBarButton(Sym.add, "Agregar página", true, onAddPage)
+    }
+}
+
+@Composable
+private fun PageBarButton(symbol: String, label: String, enabled: Boolean, onClick: () -> Unit) {
+    val c = cl.catalina.cuaderno.ui.theme.Cuaderno.colors
+    Box(
+        Modifier
+            .size(cl.catalina.cuaderno.ui.theme.Sizes.touch)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        cl.catalina.cuaderno.ui.theme.SymbolIcon(symbol, label, size = cl.catalina.cuaderno.ui.theme.Sizes.iconSmall, tint = if (enabled) c.ink else c.inkFaint)
     }
 }
 

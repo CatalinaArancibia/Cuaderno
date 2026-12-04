@@ -6,6 +6,8 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Shader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -419,18 +421,42 @@ class DrawingView(context: Context) : View(context) {
     /** "Mesa" detrás de la hoja: clara u oscura según el tema (res/values[-night]/colors.xml). */
     private val deskColor = context.getColor(cl.catalina.cuaderno.R.color.mesa)
     private val pageClip = Path()
-    /** Sombra de la hoja: una amplia y difusa, y otra cercana más definida (tono cálido). */
     private val nightUi = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
         android.content.res.Configuration.UI_MODE_NIGHT_YES
-    private val pageShadowFar = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        // Tono cálido en el tema claro; negro más intenso sobre la mesa oscura.
-        color = if (nightUi) 0x8C000000.toInt() else 0x2452432C
-        maskFilter = android.graphics.BlurMaskFilter(14f * resources.displayMetrics.density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+
+    /**
+     * Sombra triple de la hoja (.a4-page del diseño), en px de pantalla:
+     * 0 24 56 -14 / .13, 0 8 20 -4 / .06 y 0 1 3 / .04 en rgba(45, 38, 25). Negra en el tema oscuro.
+     * Cada capa: (desplazamiento y, desenfoque, extensión, opacidad).
+     */
+    private val pageShadowLayers: List<Pair<FloatArray, Paint>> = listOf(
+        floatArrayOf(24f, 56f, -14f, 0.13f),
+        floatArrayOf(8f, 20f, -4f, 0.06f),
+        floatArrayOf(1f, 3f, 0f, 0.04f),
+    ).map { l ->
+        val alpha = ((if (nightUi) l[3] * 3f else l[3]) * 255).toInt().coerceAtMost(255)
+        l to Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (nightUi) Color.argb(alpha, 0, 0, 0) else Color.argb(alpha, 45, 38, 25)
+            // BlurMaskFilter usa un radio: ≈ 0,866 × el desenfoque de CSS da el mismo sigma.
+            maskFilter = android.graphics.BlurMaskFilter(l[1] * 0.866f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
     }
-    private val pageShadowNear = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (nightUi) 0x66000000 else 0x1F3C3428
-        maskFilter = android.graphics.BlurMaskFilter(2.5f * resources.displayMetrics.density, android.graphics.BlurMaskFilter.Blur.NORMAL)
+
+    /** Mesa: color liso con un punto de 1 dp cada 20 dp (fijo a la pantalla, como el fondo del diseño). */
+    private val deskPaint = Paint().apply {
+        val step = (20f * density).roundToInt().coerceAtLeast(4)
+        val tile = Bitmap.createBitmap(step, step, Bitmap.Config.ARGB_8888)
+        val tc = Canvas(tile)
+        tc.drawColor(deskColor)
+        val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (nightUi) 0x0FFFFFFF else 0x1C1C1C18 // rgba(28,28,24,.11)
+        }
+        tc.drawCircle(step / 2f, step / 2f, density, dot)
+        shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
     }
+
+    private fun drawDesk(c: Canvas) = c.drawPaint(deskPaint)
+
     private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         setShadowLayer(6f * density, 0f, 2f * density, 0x40000000)
@@ -720,19 +746,20 @@ class DrawingView(context: Context) : View(context) {
             c.clipRect(tmpRect)
         }
         if (layer == Layer.BASE) {
-            c.drawColor(deskColor)
-            // Sombra suave y realista bajo la hoja (en px de pantalla), antes de la hoja.
-            tmpRectF.set(pageRect)
-            cacheMatrix.mapRect(tmpRectF)
+            drawDesk(c)
+            // Sombra triple bajo la hoja (en px de pantalla), antes de la hoja.
             val r = PAGE_CORNER_DP * density
-            tmpRectF.offset(0f, 3f * density)
-            c.drawRoundRect(tmpRectF, r, r, pageShadowFar)
-            tmpRectF.offset(0f, -2f * density)
-            c.drawRoundRect(tmpRectF, r, r, pageShadowNear)
+            for ((l, paint) in pageShadowLayers) {
+                tmpRectF.set(pageRect)
+                cacheMatrix.mapRect(tmpRectF)
+                tmpRectF.inset(-l[2] * density, -l[2] * density)
+                tmpRectF.offset(0f, l[0] * density)
+                c.drawRoundRect(tmpRectF, r, r, paint)
+            }
         } else c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         c.concat(cacheMatrix)
         if (layer == Layer.BASE) {
-            // Hoja con esquinas de 3 dp.
+            // Hoja con esquinas de 4 dp (Radii.page).
             val rPage = PAGE_CORNER_DP * density / cacheMatrix.mapRadius(1f).coerceAtLeast(0.01f)
             pageClip.reset()
             pageClip.addRoundRect(pageRect, rPage, rPage, Path.Direction.CW)
@@ -859,7 +886,7 @@ class DrawingView(context: Context) : View(context) {
             return
         }
         glass.rebuild(width, height) { c ->
-            if (cachesStale) c.drawColor(deskColor)
+            if (cachesStale) drawDesk(c)
             else {
                 baseCache?.let { c.drawBitmap(it, 0f, 0f, glassSnapshotPaint) }
                 inkCache?.let { c.drawBitmap(it, 0f, 0f, glassSnapshotPaint) }
@@ -873,7 +900,7 @@ class DrawingView(context: Context) : View(context) {
         if (swipeOffset != 0f) {
             // Deslizando para pasar de página: la hoja entera se corre junto con el dedo, y la
             // página vecina (su miniatura) aparece por el otro lado.
-            canvas.drawColor(deskColor)
+            drawDesk(canvas)
             canvas.save()
             if (verticalPaging) canvas.translate(0f, swipeOffset) else canvas.translate(swipeOffset, 0f)
             drawContent(canvas)
@@ -933,7 +960,7 @@ class DrawingView(context: Context) : View(context) {
 
     /** Cachés generadas con otro zoom, estiradas a la matriz actual (con la miniatura de fondo). */
     private fun drawStaleCaches(canvas: Canvas) {
-        canvas.drawColor(deskColor)
+        drawDesk(canvas)
         overview?.let {
             // miniatura (px) → página → pantalla
             overviewMatrix.invert(tmpMatrix)
@@ -1151,10 +1178,14 @@ class DrawingView(context: Context) : View(context) {
         }
     }
 
-    /** ¿El trazo en curso se dibuja por tramos en [liveLayer]? (bolígrafo y pluma opacos) */
+    /**
+     * ¿El trazo en curso se dibuja por tramos en [liveLayer]? (bolígrafo y pluma). Con opacidad
+     * menor a 100 %, la capa se dibuja opaca y se muestra con la opacidad (igual que al guardarlo).
+     */
     private fun liveIncremental() = mode == Mode.INK && snappedShape == null && !magActive &&
-        (activeStyle.tool == InkTool.BALLPOINT || activeStyle.tool == InkTool.FOUNTAIN) &&
-        Color.alpha(activeStyle.color) == 255
+        (activeStyle.tool == InkTool.BALLPOINT || activeStyle.tool == InkTool.FOUNTAIN)
+
+    private val liveCompositePaint = Paint()
 
     /** Dibuja en la capa del trazo solo los tramos que faltan (desde el último punto dibujado). */
     private fun drawLiveIncrement() {
@@ -1166,7 +1197,9 @@ class DrawingView(context: Context) : View(context) {
         val c = Canvas(bmp)
         c.concat(viewport.pageToView)
         c.clipRect(pageRect)
-        StrokeRenderer.drawPoints(c, livePoints.subList(from, n), activeStyle, livePaint)
+        val opaque = if (Color.alpha(activeStyle.color) == 255) activeStyle
+        else activeStyle.copy(color = activeStyle.color or 0xFF000000.toInt())
+        StrokeRenderer.drawPoints(c, livePoints.subList(from, n), opaque, livePaint)
         liveDrawn = n
         liveLayerDirty = true
     }
@@ -1179,7 +1212,8 @@ class DrawingView(context: Context) : View(context) {
 
     private fun drawLive(canvas: Canvas) {
         if (liveIncremental()) {
-            liveLayer?.let { canvas.drawBitmap(it, 0f, 0f, null) }
+            liveCompositePaint.alpha = Color.alpha(activeStyle.color)
+            liveLayer?.let { canvas.drawBitmap(it, 0f, 0f, liveCompositePaint) }
             return
         }
         val element: PageElement? = when (mode) {
@@ -2395,7 +2429,7 @@ class DrawingView(context: Context) : View(context) {
         /** Tamaño mínimo (pt) al achicar una selección. */
         const val MIN_SELECTION_PT = 6f
         /** Radio de las esquinas de la hoja (dp de pantalla). */
-        const val PAGE_CORNER_DP = 3f
+        const val PAGE_CORNER_DP = 4f
         /** El fondo de vidrio se rehace tras este tiempo sin cambios (ms). */
         const val GLASS_IDLE_MS = 180L
         /** Audio: se resaltan los trazos hechos en esta ventana antes del momento que suena (ms). */

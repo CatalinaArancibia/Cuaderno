@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassSlider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -18,7 +19,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -99,7 +99,7 @@ fun AudioPanel(
                     val dur = state.durationMs.takeIf { it > 0 } ?: sel.durationMs.toInt()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(mmss(state.positionMs.toLong()), style = MaterialTheme.typography.labelMedium)
-                        Slider(
+                        GlassSlider(
                             value = state.positionMs.toFloat().coerceIn(0f, dur.toFloat().coerceAtLeast(1f)),
                             onValueChange = { onSeek(it.toInt()) },
                             valueRange = 0f..dur.toFloat().coerceAtLeast(1f),

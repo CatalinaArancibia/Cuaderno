@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassSlider
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +16,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,8 +59,8 @@ fun EraserOptionsPanel(
             )
             if (tools.eraserMode == EraserMode.CIRCLE) {
                 Spacer(Modifier.height(12.dp))
-                Text("Tamaño: ${tools.eraserSizeDp.roundToInt()} dp", style = MaterialTheme.typography.labelLarge)
-                Slider(
+                ValueRow("Tamaño", "${tools.eraserSizeDp.roundToInt()} dp")
+                GlassSlider(
                     value = tools.eraserSizeDp,
                     onValueChange = onSizeChange,
                     valueRange = ToolDefaults.eraserSizeRange,

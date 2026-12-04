@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassSlider
 import cl.catalina.cuaderno.ui.theme.GlassDialog
 import cl.catalina.cuaderno.ui.theme.DialogButton
 import androidx.compose.foundation.clickable
@@ -23,7 +24,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -161,7 +161,7 @@ fun TextEditDialog(
                 FontChooser(font) { font = it }
                 Spacer(Modifier.height(12.dp))
                 Text("Tamaño: ${size.roundToInt()} pt", style = MaterialTheme.typography.labelLarge)
-                Slider(value = size, onValueChange = { size = it }, valueRange = TEXT_SIZE_RANGE)
+                GlassSlider(value = size, onValueChange = { size = it }, valueRange = TEXT_SIZE_RANGE)
                 Text("Color", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(6.dp))
                 for (row in ToolDefaults.linePalette.chunked(5)) {

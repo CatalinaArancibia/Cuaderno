@@ -1,5 +1,6 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.Shadows
 import cl.catalina.cuaderno.ui.theme.GlassDialog
 import cl.catalina.cuaderno.ui.theme.DialogButton
 import android.graphics.Bitmap
@@ -127,7 +128,7 @@ fun PagesScreen(
     cl.catalina.cuaderno.ui.theme.GlassSurface(
         shape = androidx.compose.ui.graphics.RectangleShape,
         strong = true,
-        elevation = 0.dp,
+        elevation = Shadows.none,
         modifier = Modifier.fillMaxSize().blockTouches(),
     ) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {

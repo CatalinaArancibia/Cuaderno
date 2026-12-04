@@ -31,7 +31,12 @@ class GlassBackdrop(private val onReady: () -> Unit) {
     private var blurred: Bitmap? = null
     private var viewW = 0
     private var viewH = 0
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    /** Saturación del fondo (backdrop-filter: saturate(165%) del diseño). */
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
+        colorFilter = android.graphics.ColorMatrixColorFilter(
+            android.graphics.ColorMatrix().apply { setSaturation(cl.catalina.cuaderno.ui.theme.Sizes.SATURATION) },
+        )
+    }
     private val path = Path()
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0

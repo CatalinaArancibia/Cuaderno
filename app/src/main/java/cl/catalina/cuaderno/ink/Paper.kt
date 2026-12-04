@@ -23,8 +23,9 @@ enum class PaperType(val label: String) {
 
 /** Colores de papel, con el color de sus líneas y puntos. */
 enum class PaperColor(val label: String, val argb: Int, val lineArgb: Int, val dotArgb: Int) {
-    WHITE("Blanco", 0xFFFFFFFF.toInt(), 0xFFD0DCE8.toInt(), 0xFFAEB8C3.toInt()),
-    CREAM("Crema", 0xFFFBF6EA.toInt(), 0xFFE2D7BF.toInt(), 0xFFBEB297.toInt()),
+    // Líneas como el diseño: rgba(28, 28, 24, .085); puntos algo más marcados (.20).
+    WHITE("Blanco", 0xFFFFFFFF.toInt(), 0x161C1C18, 0x331C1C18),
+    CREAM("Crema", 0xFFFBF6EA.toInt(), 0x161C1C18, 0x331C1C18),
     DARK("Oscuro", 0xFF2A2B2F.toInt(), 0x30FFFFFF, 0x60FFFFFF);
 
     companion object {
@@ -55,7 +56,7 @@ object PaperRenderer {
             PaperType.BLANK -> {}
             PaperType.LINED -> {
                 paint.color = paper.color.lineArgb
-                paint.strokeWidth = 0.45f
+                paint.strokeWidth = 0.85f
                 var y = LINE_TOP
                 while (y < h - 24f) {
                     canvas.drawLine(0f, y, w, y, paint)
@@ -77,7 +78,7 @@ object PaperRenderer {
             }
             PaperType.GRID -> {
                 paint.color = paper.color.lineArgb
-                paint.strokeWidth = 0.3f
+                paint.strokeWidth = 0.7f
                 var x = GRID_SPACING
                 while (x < w) { canvas.drawLine(x, 0f, x, h, paint); x += GRID_SPACING }
                 var y = GRID_SPACING

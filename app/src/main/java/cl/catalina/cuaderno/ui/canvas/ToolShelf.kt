@@ -43,6 +43,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import cl.catalina.cuaderno.ui.theme.glassShadow
+import cl.catalina.cuaderno.ui.theme.Palette
+import cl.catalina.cuaderno.ui.theme.ShadowLayer
+import cl.catalina.cuaderno.ui.theme.GlassShadow
+import cl.catalina.cuaderno.ui.theme.GlassPillButton
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -73,20 +83,20 @@ import cl.catalina.cuaderno.ui.theme.glass
 
 /** Medidas de la repisa. */
 object ShelfDims {
-    /** Grosor de la repisa (alto si está arriba, ancho si está a la izquierda). */
-    val thickness = 84.dp
-    /** Espacio de cada instrumento. */
-    val slot = 44.dp
-    val slotCompact = 40.dp
-    /** Tamaño del dibujo del instrumento (más alto que la repisa: el borde lo tapa en parte). */
-    val spriteW = 40.dp
-    val spriteH = 96.dp
-    /** Cuánto sube la herramienta activa. */
-    val raise = 8.dp
-    val swatch = 28.dp
-    val swatchCell = 38.dp
-    /** Margen entre la repisa y el borde de la pantalla. */
-    val margin = 8.dp
+    /** Grosor de la repisa (h-16: alto si está arriba, ancho si está a la izquierda). */
+    val thickness = 64.dp
+    /** Zona táctil de cada instrumento (los dibujos de 32 dp quedan a ~16 dp entre sí). */
+    val slot = 48.dp
+    /** Tamaño del dibujo del instrumento (w-8 h-16). */
+    val spriteW = 32.dp
+    val spriteH = 64.dp
+    /** El elegido sube y los demás bajan esto (translateY ±10). */
+    val raise = 10.dp
+    /** Círculos de color (w-6) y su zona táctil. */
+    val swatch = 24.dp
+    val swatchCell = 44.dp
+    /** Margen entre la repisa y el borde de la pantalla (py-gutter-lg). */
+    val margin = 24.dp
 }
 
 /** Qué panel de la repisa está abierto. */
@@ -154,7 +164,7 @@ fun GlassPanel(key: String, modifier: Modifier = Modifier, content: @Composable 
     Box(
         modifier
             .then(if (regions != null) Modifier.glassRegion(regions, key, Radii.menu) else Modifier)
-            .glass(shape, elevation = Shadows.glassRaised),
+            .glass(shape, elevation = Shadows.popover),
     ) {
         CompositionLocalProvider(LocalContentColor provides Cuaderno.colors.ink) { content() }
     }
@@ -177,10 +187,9 @@ fun Modifier.glassRegion(regions: GlassRegions, key: String, radius: Dp): Modifi
 // ------------------------------------------------------------------ repisa
 
 /**
- * Repisa de herramientas flotante de vidrio. Horizontal (arriba) o vertical (a la izquierda).
- * Izquierda: atrás, deshacer, rehacer. Centro: instrumentos dibujados (el activo sube 8 dp).
- * Luego: herramientas secundarias recientes y el botón "Herramientas". Derecha: los 5 colores
- * favoritos de la herramienta activa y el círculo arcoíris. Al final: menú y ocultar.
+ * Repisa de herramientas flotante de vidrio (.glass-bar del diseño), horizontal (arriba) o
+ * vertical (a la izquierda). Atrás/deshacer/rehacer · instrumentos dibujados (el activo sube) ·
+ * 5 favoritos + arcoíris · recientes + "Herramientas" · menú y ocultar.
  * Deslizar la repisa hacia arriba (o a la izquierda si es vertical) la oculta.
  */
 @Composable
@@ -212,7 +221,6 @@ fun ToolShelf(
     val density = LocalDensity.current
     val hideDistance = with(density) { 40.dp.toPx() }
     val shape = RoundedCornerShape(Radii.bar)
-    val slot = if (compact) ShelfDims.slotCompact else ShelfDims.slot
     // Solo el eje perpendicular a la repisa: así no compite con su desplazamiento.
     val hideGesture = Modifier.pointerInput(vertical) {
         var total = 0f
@@ -225,77 +233,144 @@ fun ToolShelf(
     }
     val base = modifier
         .glassRegion(regions, "repisa", Radii.bar)
-        .glass(shape, elevation = Shadows.glassRaised)
+        .glass(shape, elevation = Shadows.bar)
         .then(hideGesture)
+    // gap-gutter-lg entre grupos (gutter-sm si la pantalla es angosta).
+    val gap = if (compact) Spacing.s else Spacing.l
+    // Los botones dibujan 40 dp con zona táctil de 44: así quedan a 8 dp como en el diseño.
+    val inner = Arrangement.spacedBy(Spacing.xs)
 
-    val content: @Composable () -> Unit = {
+    val buttons: @Composable () -> Unit = {
         GlassIconButton(Sym.arrowBack, "Volver a la biblioteca", onBack)
         GlassIconButton(Sym.undo, "Deshacer", onUndo, enabled = canUndo)
         GlassIconButton(Sym.redo, "Rehacer", onRedo, enabled = canRedo)
-        ShelfDivider(vertical)
-        for (tool in ShelfTool.entries) {
-            ShelfToolSlot(
-                tool = tool,
-                active = tool.isActive(tools, rulerOn),
-                tip = tool.inkTool()?.let { Color(tools.styleOf(it).color) } ?: Color.Transparent,
-                vertical = vertical,
-                slot = slot,
-                onClick = { onShelfTool(tool) },
-                onPlaced = { onAnchor(tool.name, it) },
-            )
-        }
-        ShelfDivider(vertical)
+    }
+    val trailing: @Composable () -> Unit = {
         if (!compact) for (s in recents.take(2)) {
             ShelfButton(s.symbol, s.label, s.isOn(tools, magOn), { onSecondary(s) }, Modifier.onGloballyPositioned { onAnchor(s.name, it.boundsInRoot()) })
         }
-        ShelfButton(Sym.apps, "Herramientas", toolsPanelOpen, onToolsPanel, Modifier.onGloballyPositioned { onAnchor("tools", it.boundsInRoot()) })
-        ShelfDivider(vertical)
-        ColorGrid(tools, vertical, onFavorite, onPinFavorite, onRainbow, Modifier.onGloballyPositioned { onAnchor("colors", it.boundsInRoot()) })
-        ShelfDivider(vertical)
-        moreMenu()
-        GlassIconButton(if (vertical) Sym.keyboardDoubleArrowLeft else Sym.keyboardDoubleArrowUp, "Ocultar la repisa", onHide)
+        val anchor = Modifier.onGloballyPositioned { onAnchor("tools", it.boundsInRoot()) }
+        if (compact || vertical) GlassIconButton(Sym.gridView, "Herramientas", onToolsPanel, anchor, selected = toolsPanelOpen)
+        else GlassPillButton("Herramientas", onToolsPanel, anchor, symbol = Sym.gridView)
     }
+    val colors = Modifier.onGloballyPositioned { onAnchor("colors", it.boundsInRoot()) }
 
     if (vertical) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(gap),
             modifier = base.width(ShelfDims.thickness).verticalScroll(rememberScrollState()).padding(vertical = Spacing.m),
-        ) { content() }
+        ) {
+            Column(verticalArrangement = inner) { buttons() }
+            ShelfDivider(true)
+            ToolsArea(tools, rulerOn, true, onShelfTool, onAnchor)
+            ShelfDivider(true)
+            ColorDots(tools, true, onFavorite, onPinFavorite, onRainbow, colors)
+            ShelfDivider(true)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = inner) {
+                trailing()
+                moreMenu()
+                GlassIconButton(Sym.keyboardDoubleArrowLeft, "Ocultar la repisa", onHide)
+            }
+        }
     } else {
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(gap),
             modifier = base.height(ShelfDims.thickness).horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.m),
-        ) { content() }
+        ) {
+            Row(horizontalArrangement = inner) { buttons() }
+            ShelfDivider(false)
+            ToolsArea(tools, rulerOn, false, onShelfTool, onAnchor)
+            ShelfDivider(false)
+            ColorDots(tools, false, onFavorite, onPinFavorite, onRainbow, colors)
+            ShelfDivider(false)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = inner) {
+                trailing()
+                moreMenu()
+                GlassIconButton(Sym.keyboardDoubleArrowUp, "Ocultar la repisa", onHide)
+            }
+        }
     }
 }
 
+/** Separador fino: 28 dp, on-surface al 10 %. */
 @Composable
 private fun ShelfDivider(vertical: Boolean) {
     val c = Cuaderno.colors
-    val m = if (vertical) Modifier.padding(vertical = Spacing.s).width(36.dp).height(Sizes.border)
-    else Modifier.padding(horizontal = Spacing.s).height(36.dp).width(Sizes.border)
-    Box(m.background(c.glassEdgeBottom))
+    Box((if (vertical) Modifier.width(28.dp).height(Sizes.border) else Modifier.height(28.dp).width(Sizes.border)).background(c.divider))
 }
 
-/** Un instrumento en la repisa. Guardado más abajo; el activo sube [ShelfDims.raise]. */
+/**
+ * Los 6 instrumentos de pie, con el borde inferior esmerilado (.shelf-lip) que tapa a los que
+ * no están elegidos. El área recorta lo que sobresale (como overflow: hidden).
+ */
+@Composable
+private fun ToolsArea(
+    tools: ToolState,
+    rulerOn: Boolean,
+    vertical: Boolean,
+    onShelfTool: (ShelfTool) -> Unit,
+    onAnchor: (String, Rect) -> Unit,
+) {
+    val area = if (vertical) Modifier.width(ShelfDims.thickness) else Modifier.height(ShelfDims.thickness)
+    Box(area.clipToBounds()) {
+        val slots: @Composable () -> Unit = {
+            for (tool in ShelfTool.entries) {
+                ShelfToolSlot(
+                    tool = tool,
+                    active = tool.isActive(tools, rulerOn),
+                    tip = tool.inkTool()?.let { Color(tools.styleOf(it).color) } ?: Color.Transparent,
+                    vertical = vertical,
+                    onClick = { onShelfTool(tool) },
+                    onPlaced = { onAnchor(tool.name, it) },
+                )
+            }
+        }
+        if (vertical) Column { slots() } else Row { slots() }
+        ShelfLip(vertical, Modifier.align(if (vertical) Alignment.CenterStart else Alignment.BottomCenter))
+    }
+}
+
+/** .shelf-lip: degradado blanco 15 % → 65 % con una línea de luz al 65 %, de 12 dp. */
+@Composable
+private fun ShelfLip(vertical: Boolean, modifier: Modifier) {
+    val lip = listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.65f))
+    val edge = Color.White.copy(alpha = 0.65f)
+    if (vertical) {
+        Box(
+            modifier.width(12.dp).fillMaxHeight()
+                .clip(RoundedCornerShape(topStart = Radii.menu, bottomStart = Radii.menu))
+                .background(Brush.horizontalGradient(lip.reversed()))
+                .drawBehind { drawLine(edge, Offset(size.width, 0f), Offset(size.width, size.height), strokeWidth = 1.dp.toPx()) },
+        )
+    } else {
+        Box(
+            modifier.height(12.dp).fillMaxWidth()
+                .clip(RoundedCornerShape(bottomStart = Radii.menu, bottomEnd = Radii.menu))
+                .background(Brush.verticalGradient(lip))
+                .drawBehind { drawLine(edge, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.dp.toPx()) },
+        )
+    }
+}
+
+/** Un instrumento: el elegido sube 10 dp, los demás bajan 10 dp (180 ms). Zona táctil de 48 dp. */
 @Composable
 private fun ShelfToolSlot(
     tool: ShelfTool,
     active: Boolean,
     tip: Color,
     vertical: Boolean,
-    slot: Dp,
     onClick: () -> Unit,
     onPlaced: (Rect) -> Unit,
 ) {
-    // Distancia del centro del dibujo al centro de la repisa: la punta asoma, el resto queda tapado.
-    val shift by animateDpAsState(if (active) 12.dp else 12.dp + ShelfDims.raise, Motion.medium(), label = "subir")
-    val lift by animateFloatAsState(if (active) 1f else 0f, Motion.medium(), label = "sombra")
+    val shift by animateDpAsState(if (active) -ShelfDims.raise else ShelfDims.raise, Motion.toolSlot(), label = "subir")
+    val lift by animateFloatAsState(if (active) 1f else 0f, Motion.toolSlot(), label = "sombra")
     val interaction = remember { MutableInteractionSource() }
     val desc = tool.label + if (active) " (elegida; toca de nuevo para sus opciones)" else ""
     Box(
         Modifier
-            .then(if (vertical) Modifier.fillMaxWidth().height(slot) else Modifier.width(slot).fillMaxHeight())
+            .then(if (vertical) Modifier.width(ShelfDims.thickness).height(ShelfDims.slot) else Modifier.width(ShelfDims.slot).height(ShelfDims.thickness))
             .onGloballyPositioned { onPlaced(it.boundsInRoot()) }
             .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = desc },
@@ -327,10 +402,13 @@ fun ShelfButton(symbol: String, label: String, on: Boolean, onClick: () -> Unit,
     }
 }
 
-/** Favoritos (3 × 2 en horizontal, 2 × 3 en vertical) con el arcoíris en la última casilla. */
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * Los 5 favoritos de la herramienta activa en una fila (columna si la repisa es vertical) y el
+ * círculo arcoíris. Se ven de 24 dp a 8 dp entre sí; cada uno se toca en 44 dp (las zonas
+ * táctiles se superponen un poco, sin dejar huecos).
+ */
 @Composable
-private fun ColorGrid(
+private fun ColorDots(
     tools: ToolState,
     vertical: Boolean,
     onFavorite: (Int) -> Unit,
@@ -338,31 +416,31 @@ private fun ColorGrid(
     onRainbow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val current = tools.activeStyle.color
-    val cells: List<@Composable () -> Unit> = tools.favorites.mapIndexed { slot, color ->
-        @Composable {
-            ColorDot(
+    val current = tools.activeStyle.color and 0xFFFFFF
+    val spacing = Arrangement.spacedBy(ShelfDims.swatch + Spacing.s - ShelfDims.swatchCell)
+    val content: @Composable () -> Unit = {
+        tools.favorites.forEachIndexed { slot, color ->
+            FavoriteDot(
                 color = Color(color),
-                selected = color == current,
+                selected = (color and 0xFFFFFF) == current,
                 description = "Color favorito ${slot + 1}",
                 onClick = { onFavorite(color) },
                 onLongClick = { onPin(slot) },
             )
         }
-    } + listOf(@Composable { RainbowDot(onRainbow) })
-    val perLine = if (vertical) 2 else 3
-    if (vertical) {
-        Column(modifier) { for (line in cells.chunked(perLine)) Row { line.forEach { it() } } }
-    } else {
-        Column(modifier) { for (line in cells.chunked(perLine)) Row { line.forEach { it() } } }
+        RainbowDot(onRainbow)
     }
+    if (vertical) Column(modifier, verticalArrangement = spacing) { content() }
+    else Row(modifier, horizontalArrangement = spacing) { content() }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColorDot(color: Color, selected: Boolean, description: String, onClick: () -> Unit, onLongClick: () -> Unit) {
+fun FavoriteDot(color: Color, selected: Boolean, description: String, onClick: () -> Unit, onLongClick: () -> Unit) {
     val c = Cuaderno.colors
-    val ring by animateDpAsState(if (selected) 2.dp else 0.dp, Motion.short(), label = "anillo")
+    val scale by animateFloatAsState(if (selected) 1f else 0f, Motion.stateChange(), label = "anillo")
+    val ringColor = if (c.isDark) c.ink else Palette.inkBlack
+    val light = color.luminance() > 0.85f
     Box(
         Modifier
             .size(ShelfDims.swatchCell)
@@ -370,20 +448,30 @@ private fun ColorDot(color: Color, selected: Boolean, description: String, onCli
             .semantics { contentDescription = description + if (selected) " (actual)" else "" },
         contentAlignment = Alignment.Center,
     ) {
+        // ring-2 ring-offset-2: anillo de 2 dp separado 2 dp del círculo.
+        if (scale > 0f) Box(
+            Modifier
+                .size(ShelfDims.swatch + 8.dp)
+                .graphicsLayer { alpha = scale }
+                .border(2.dp, ringColor, CircleShape),
+        )
         Box(
             Modifier
-                .size(ShelfDims.swatch + 6.dp)
-                .border(ring, if (selected) c.ink else Color.Transparent, CircleShape)
-                .padding(3.dp)
+                .size(ShelfDims.swatch)
                 .clip(CircleShape)
                 .background(color)
-                .border(Sizes.border, c.glassEdgeBottom, CircleShape),
+                .then(if (light) Modifier.border(Sizes.border, Palette.inkLine(0.14f), CircleShape) else Modifier),
         )
     }
 }
 
+/** Círculo arcoíris (conic-gradient del diseño) con borde blanco al 80 % y sombra pequeña. */
 @Composable
 private fun RainbowDot(onClick: () -> Unit) {
+    val colors = listOf(
+        Color(0xFFEF4444), Color(0xFFF59E0B), Color(0xFF10B981), Color(0xFF3B82F6),
+        Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFFEF4444),
+    )
     Box(
         Modifier
             .size(ShelfDims.swatchCell)
@@ -394,21 +482,19 @@ private fun RainbowDot(onClick: () -> Unit) {
         Box(
             Modifier
                 .size(ShelfDims.swatch)
+                .glassShadow(CircleShape, RainbowShadow)
                 .clip(CircleShape)
-                .background(
-                    Brush.sweepGradient(
-                        listOf(
-                            Color(0xFFFF3B30), Color(0xFFFFCC00), Color(0xFF34C759), Color(0xFF00C7BE),
-                            Color(0xFF007AFF), Color(0xFFAF52DE), Color(0xFFFF2D55), Color(0xFFFF3B30),
-                        ),
-                    ),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White))
-        }
+                .drawBehind {
+                    // conic-gradient(from 0deg) empieza arriba; el de Compose, a la derecha.
+                    rotate(-90f) { drawCircle(Brush.sweepGradient(colors)) }
+                }
+                .border(Sizes.border, Color.White.copy(alpha = 0.80f), CircleShape),
+        )
     }
 }
+
+/** shadow-sm: 0 1 2 / .05. */
+private val RainbowShadow = GlassShadow(listOf(ShadowLayer(1.dp, 2.dp, 0.dp, 0.05f)))
 
 /** Píldora de vidrio que queda al ocultar la repisa: tocarla (o deslizarla) la vuelve a mostrar. */
 @Composable
@@ -433,7 +519,7 @@ fun HiddenShelfPill(vertical: Boolean, regions: GlassRegions, onShow: () -> Unit
             Modifier
                 .then(if (vertical) Modifier.width(32.dp).height(64.dp) else Modifier.width(64.dp).height(32.dp))
                 .glassRegion(regions, "pildora-repisa", 16.dp)
-                .glass(CircleShape, elevation = Shadows.glass),
+                .glass(CircleShape, elevation = Shadows.bar),
             contentAlignment = Alignment.Center,
         ) {
             SymbolIcon(if (vertical) Sym.chevronRight else Sym.expandMore, null, tint = c.inkMuted)
@@ -449,8 +535,9 @@ fun HiddenShelfPill(vertical: Boolean, regions: GlassRegions, onShow: () -> Unit
  */
 @Composable
 fun AnchoredPanel(anchor: Rect?, shelf: Rect?, vertical: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val gap = with(LocalDensity.current) { 10.dp.roundToPx() }
-    val margin = with(LocalDensity.current) { 12.dp.roundToPx() }
+    // top-20 bajo una barra h-16: 16 dp entre la repisa y el panel.
+    val gap = with(LocalDensity.current) { Spacing.m.roundToPx() }
+    val margin = with(LocalDensity.current) { Spacing.m.roundToPx() }
     Layout(content, modifier) { measurables, constraints ->
         val top = if (vertical) margin else (shelf?.bottom ?: 0f).toInt() + gap
         val maxH = (constraints.maxHeight - top - margin).coerceAtLeast(0)
@@ -484,7 +571,7 @@ fun SecondaryToolsPanel(
         Modifier
             .width(340.dp)
             .glassRegion(regions, "panel-herramientas", Radii.menu)
-            .glass(RoundedCornerShape(Radii.menu), elevation = Shadows.glassRaised)
+            .glass(RoundedCornerShape(Radii.menu), elevation = Shadows.popover)
             .padding(Spacing.m),
     ) {
         Text("Herramientas", style = MaterialTheme.typography.titleMedium, color = c.ink, modifier = Modifier.padding(start = Spacing.s, bottom = Spacing.s))
@@ -525,8 +612,8 @@ fun CustomColorPanel(initial: Int, regions: GlassRegions, onColor: (Int) -> Unit
         Modifier
             .width(320.dp)
             .glassRegion(regions, "panel-color", Radii.menu)
-            .glass(RoundedCornerShape(Radii.menu), elevation = Shadows.glassRaised)
-            .padding(Spacing.l),
+            .glass(RoundedCornerShape(Radii.menu), elevation = Shadows.popover)
+            .padding(Spacing.m),
     ) {
         Text("Color personalizado", style = MaterialTheme.typography.titleMedium, color = c.ink)
         Spacer(Modifier.height(Spacing.s))

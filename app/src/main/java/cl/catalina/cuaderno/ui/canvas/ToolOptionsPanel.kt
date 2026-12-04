@@ -1,6 +1,19 @@
 package cl.catalina.cuaderno.ui.canvas
 
 import androidx.compose.foundation.background
+import cl.catalina.cuaderno.ui.theme.SymbolIcon
+import cl.catalina.cuaderno.ui.theme.Sym
+import cl.catalina.cuaderno.ui.theme.Spacing
+import cl.catalina.cuaderno.ui.theme.Sizes
+import cl.catalina.cuaderno.ui.theme.Radii
+import cl.catalina.cuaderno.ui.theme.Palette
+import cl.catalina.cuaderno.ui.theme.GlassSlider
+import cl.catalina.cuaderno.ui.theme.Cuaderno
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +53,7 @@ import cl.catalina.cuaderno.ink.model.InkTool
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Panel de la herramienta de tinta actual (con el ángulo de la punta para la pluma). */
+/** Panel de la herramienta de tinta actual: vista previa, grosor, opacidad y favoritos. */
 @Composable
 fun ToolOptionsPanel(
     tools: ToolState,
@@ -48,6 +61,8 @@ fun ToolOptionsPanel(
     onColorChange: (Int) -> Unit,
     onPinFavorite: (Int) -> Unit,
     onNibAngleChange: (Float) -> Unit,
+    onOpacityChange: (Float) -> Unit,
+    onAddFavorite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tool = tools.currentTool
@@ -56,30 +71,39 @@ fun ToolOptionsPanel(
         preview = { m -> StrokePreview(style = tools.currentStrokeStyle, modifier = m) },
         style = tools.styleOf(tool),
         widthRange = ToolDefaults.widthRange(tool),
-        palette = ToolDefaults.palette(tool),
+        palette = null,
         favorites = tools.favorites,
         onWidthChange = onWidthChange,
         onColorChange = onColorChange,
         onPinFavorite = onPinFavorite,
+        onAddFavorite = onAddFavorite,
+        // El destacador tiene su transparencia fija (se dibuja bajo la tinta).
+        opacity = if (tool == InkTool.HIGHLIGHTER) null else tools.opacity,
+        onOpacityChange = onOpacityChange,
         modifier = modifier,
     ) {
         if (tool == InkTool.FOUNTAIN) {
-            Text(
-                "Ángulo de la punta: ${tools.nibAngleDeg.roundToInt()}°",
-                style = MaterialTheme.typography.labelLarge,
-            )
-            Slider(
-                value = tools.nibAngleDeg,
-                onValueChange = onNibAngleChange,
-                valueRange = 0f..180f,
-            )
+            ValueRow("Ángulo de la punta", "${tools.nibAngleDeg.roundToInt()}°")
+            GlassSlider(tools.nibAngleDeg, onNibAngleChange, 0f..180f, contentDescription = "Ángulo de la punta")
+            Spacer(Modifier.height(Spacing.s))
         }
     }
 }
 
+/** Etiqueta a la izquierda y valor numérico a la derecha (label-md, cifras de ancho fijo). */
+@Composable
+fun ValueRow(label: String, value: String) {
+    val c = Cuaderno.colors
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
+        Text(value, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"), color = c.ink)
+    }
+}
+
 /**
- * Panel genérico de estilo: vista previa, grosor, opciones extra, paleta, favoritos y color
- * personalizado. Lo usan la tinta y la línea divisoria.
+ * Panel de estilo (.glass-popover del diseño, 288 dp): vista previa del trazo, Grosor, Opacidad
+ * (si [opacity] no es null), opciones extra, paleta (solo si [palette] no es null: línea y cinta)
+ * y Favoritos con el botón +. Lo usan la tinta, la línea divisoria y la cinta.
  */
 @Composable
 fun StyleOptionsPanel(
@@ -87,78 +111,92 @@ fun StyleOptionsPanel(
     preview: @Composable (Modifier) -> Unit,
     style: ToolStyle,
     widthRange: ClosedFloatingPointRange<Float>,
-    palette: List<Int>,
+    palette: List<Int>?,
     favorites: List<Int>,
     onWidthChange: (Float) -> Unit,
     onColorChange: (Int) -> Unit,
     onPinFavorite: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    onAddFavorite: (() -> Unit)? = null,
+    opacity: Float? = null,
+    onOpacityChange: (Float) -> Unit = {},
     extra: @Composable ColumnScope.() -> Unit = {},
 ) {
-    var showCustom by remember { mutableStateOf(false) }
-
-    GlassPanel("panel-estilo", modifier.width(340.dp)) {
+    val c = Cuaderno.colors
+    GlassPanel("panel-estilo", modifier.width(288.dp).semantics { contentDescription = "Opciones: $title" }) {
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(Spacing.m),
         ) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            preview(
+            // Vista previa: caja blanca al 55 % con borde blanco al 60 %.
+            Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White)
-                    .border(1.dp, Color(0x1F000000), RoundedCornerShape(12.dp)),
-            )
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(Radii.card))
+                    .background(Palette.surfaceContainerLowest.copy(alpha = 0.55f))
+                    .border(Sizes.border, Color.White.copy(alpha = 0.60f), RoundedCornerShape(Radii.card))
+                    .padding(horizontal = Spacing.m),
+            ) { preview(Modifier.fillMaxSize()) }
+            Spacer(Modifier.height(Spacing.m))
 
-            Spacer(Modifier.height(12.dp))
-            Text(
-                String.format(Locale.getDefault(), "Grosor: %.1f pt", style.width),
-                style = MaterialTheme.typography.labelLarge,
-            )
-            Slider(value = style.width, onValueChange = onWidthChange, valueRange = widthRange)
+            ValueRow("Grosor", String.format(Locale.US, "%.1f pt", style.width))
+            GlassSlider(style.width, onWidthChange, widthRange, contentDescription = "Grosor del trazo")
+            Spacer(Modifier.height(Spacing.s))
+
+            if (opacity != null) {
+                ValueRow("Opacidad", "${(opacity * 100).roundToInt()}%")
+                GlassSlider(opacity, onOpacityChange, 0.2f..1f, contentDescription = "Opacidad del trazo")
+                Spacer(Modifier.height(Spacing.s))
+            }
 
             extra()
 
-            Spacer(Modifier.height(4.dp))
-            Text("Colores", style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.height(6.dp))
-            for (row in palette.chunked(5)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 4.dp)) {
-                    for (c in row) {
-                        ColorSwatch(color = c, selected = c == style.color, onClick = { onColorChange(c) })
+            if (palette != null) {
+                Text("Colores", style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
+                Spacer(Modifier.height(Spacing.xs))
+                for (row in palette.chunked(6)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(ShelfDims.swatch + Spacing.s - ShelfDims.swatchCell)) {
+                        for (col in row) FavoriteDot(Color(col), (col and 0xFFFFFF) == (style.color and 0xFFFFFF), "Color", { onColorChange(col) }, {})
                     }
                 }
+                Spacer(Modifier.height(Spacing.s))
             }
 
-            Spacer(Modifier.height(8.dp))
-            Text("Favoritos", style = MaterialTheme.typography.labelLarge)
-            Text(
-                "Toca para usar · mantén presionado para fijar el color actual",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                favorites.forEachIndexed { slot, c ->
-                    ColorSwatch(
-                        color = c,
-                        selected = c == style.color,
-                        onClick = { onColorChange(c) },
-                        onLongClick = { onPinFavorite(slot) },
-                    )
+            // Favoritos: separador fino arriba, fila de círculos y el botón +.
+            Box(Modifier.fillMaxWidth().height(Sizes.border).background(c.divider))
+            Spacer(Modifier.height(Spacing.s))
+            Text("Favoritos", style = MaterialTheme.typography.labelMedium, color = c.inkMuted)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(ShelfDims.swatch + Spacing.s - ShelfDims.swatchCell)) {
+                    favorites.forEachIndexed { slot, col ->
+                        FavoriteDot(
+                            color = Color(col),
+                            selected = (col and 0xFFFFFF) == (style.color and 0xFFFFFF),
+                            description = "Favorito ${slot + 1} (mantén presionado para guardar aquí el color actual)",
+                            onClick = { onColorChange(col) },
+                            onLongClick = { onPinFavorite(slot) },
+                        )
+                    }
                 }
-            }
-
-            Spacer(Modifier.height(4.dp))
-            TextButton(onClick = { showCustom = !showCustom }) {
-                Text(if (showCustom) "Ocultar color personalizado" else "Color personalizado…")
-            }
-            if (showCustom) {
-                HsvColorPicker(initialColor = style.color, onColorChange = onColorChange)
+                if (onAddFavorite != null) {
+                    Box(
+                        Modifier
+                            .size(Sizes.touch)
+                            .clickable(role = Role.Button, onClickLabel = "Añadir favorito", onClick = onAddFavorite),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.size(ShelfDims.swatch).border(Sizes.border, Palette.inkLine(0.20f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { SymbolIcon(Sym.add, "Añadir el color actual a favoritos", size = 15.dp, tint = c.inkMuted) }
+                    }
+                }
             }
         }
     }

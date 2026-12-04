@@ -1,5 +1,7 @@
 package cl.catalina.cuaderno.ui.canvas
 
+import cl.catalina.cuaderno.ui.theme.GlassSlider
+import cl.catalina.cuaderno.ui.theme.Shadows
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -12,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,7 +56,7 @@ fun SettingsDialog(
                         style = MaterialTheme.typography.labelLarge,
                         color = Cuaderno.colors.ink,
                     )
-                    Slider(
+                    GlassSlider(
                         value = tools.smoothing.toFloat(),
                         onValueChange = { onSmoothingChange(it.roundToInt()) },
                         valueRange = 0f..ToolDefaults.MAX_SMOOTHING.toFloat(),
@@ -86,7 +87,7 @@ fun SettingsDialog(
                             style = MaterialTheme.typography.labelMedium,
                             color = Cuaderno.colors.ink,
                         )
-                        Slider(value = tools.shapeFillAlpha, onValueChange = onFillAlphaChange, valueRange = 0.05f..1f)
+                        GlassSlider(value = tools.shapeFillAlpha, onValueChange = onFillAlphaChange, valueRange = 0.05f..1f)
                     }
                 }
             }
@@ -101,8 +102,8 @@ private fun SettingsCard(title: String, symbol: String, content: @Composable Col
     Column(
         Modifier
             .fillMaxWidth()
-            .glass(RoundedCornerShape(Radii.card), elevation = 0.dp)
-            .padding(Spacing.l),
+            .glass(RoundedCornerShape(Radii.card), elevation = Shadows.none)
+            .padding(Spacing.m),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SymbolIcon(symbol, null, tint = c.accent)

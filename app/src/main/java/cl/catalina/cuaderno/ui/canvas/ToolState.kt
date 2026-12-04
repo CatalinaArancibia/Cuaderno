@@ -26,6 +26,8 @@ data class ToolState(
     val favoritesByKey: Map<String, List<Int>>,
     /** Favoritos comunes (los de antes del rediseño): base para las herramientas de tinta. */
     val baseFavorites: List<Int>,
+    /** Uso reciente de las casillas de favoritos, por clave (la más reciente primero). */
+    val favoriteRecency: Map<String, List<Int>> = emptyMap(),
     val nibAngleDeg: Float,
     val smoothing: Int,
     val allowFingerDrawing: Boolean,
@@ -78,6 +80,23 @@ data class ToolState(
     /** Los 5 favoritos de la herramienta elegida. */
     val favorites: List<Int> get() = favoritesFor(activeKey)
 
+    /** Marca la casilla [slot] de la herramienta elegida como la usada más recientemente. */
+    fun touchFavorite(slot: Int): ToolState {
+        val list = listOf(slot) + (favoriteRecency[activeKey] ?: emptyList()).filter { it != slot }
+        return copy(favoriteRecency = favoriteRecency + (activeKey to list))
+    }
+
+    /** Casilla de favoritos usada hace más tiempo (las nunca usadas primero, desde la última). */
+    val leastRecentFavoriteSlot: Int
+        get() {
+            val used = favoriteRecency[activeKey] ?: emptyList()
+            val never = (ToolDefaults.FAVORITE_SLOTS - 1 downTo 0).firstOrNull { it !in used }
+            return never ?: used.last()
+        }
+
+    /** Opacidad (0..1) de la herramienta de tinta actual; el destacador tiene la suya fija. */
+    val opacity: Float get() = android.graphics.Color.alpha(styleOf(currentTool).color) / 255f
+
     private fun defaultFavoritesFor(key: String): List<Int> = when (key) {
         InkTool.HIGHLIGHTER.name -> ToolDefaults.palette(InkTool.HIGHLIGHTER).take(ToolDefaults.FAVORITE_SLOTS)
         "line" -> ToolDefaults.linePalette.take(ToolDefaults.FAVORITE_SLOTS)
@@ -117,6 +136,10 @@ class ToolPreferences(context: Context) {
             currentTool = enumPref("currentTool", InkTool.BALLPOINT),
             styles = styles,
             baseFavorites = favorites,
+            favoriteRecency = (InkTool.entries.map { it.name } + listOf("line", "tape")).mapNotNull { key ->
+                prefs.getString("favRecency.$key", null)?.split(',')?.mapNotNull { it.toIntOrNull() }
+                    ?.filter { it in 0 until ToolDefaults.FAVORITE_SLOTS }?.takeIf { it.isNotEmpty() }?.let { key to it }
+            }.toMap(),
             favoritesByKey = (InkTool.entries.map { it.name } + listOf("line", "tape")).mapNotNull { key ->
                 prefs.getString("favorites.$key", null)?.split(',')?.mapNotNull { it.toLongOrNull()?.toInt() }
                     ?.takeIf { it.size == ToolDefaults.FAVORITE_SLOTS }?.let { key to it }
@@ -155,6 +178,7 @@ class ToolPreferences(context: Context) {
             }
             // Los colores se guardan como Long sin signo para que el texto sea legible.
             putString("favorites", state.baseFavorites.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() })
+            for ((key, list) in state.favoriteRecency) putString("favRecency.$key", list.joinToString(","))
             for ((key, list) in state.favoritesByKey) {
                 putString("favorites.$key", list.joinToString(",") { (it.toLong() and 0xFFFFFFFFL).toString() })
             }
