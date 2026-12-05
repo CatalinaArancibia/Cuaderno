@@ -9,6 +9,9 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.core.content.ContextCompat
 import cl.catalina.cuaderno.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.min
 
 /**
@@ -31,7 +34,16 @@ object SplashOverlay {
     /** Ancho del lápiz (res/drawable/splash_lapiz.xml) respecto del lado corto de la pantalla. */
     private const val PENCIL_FRACTION = 0.4f
 
+    private val _showing = MutableStateFlow(false)
+    /** true mientras la bienvenida está en pantalla (los avisos esperan a que termine). */
+    val showing: StateFlow<Boolean> = _showing.asStateFlow()
+
     fun attach(activity: Activity, parent: FrameLayout) {
+        // Si la actividad se destruye con la bienvenida a medias, que no deje los avisos esperando.
+        parent.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: android.view.View) {}
+            override fun onViewDetachedFromWindow(v: android.view.View) { _showing.value = false }
+        })
         val drawable = ContextCompat.getDrawable(activity, R.drawable.splash_animado) ?: return
         val pencil = ContextCompat.getDrawable(activity, R.drawable.splash_lapiz)
         val layer = FrameLayout(activity).apply {
@@ -56,11 +68,15 @@ object SplashOverlay {
             layer.addView(pencilView, FrameLayout.LayoutParams(side, side, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = top })
         }
         parent.addView(layer, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        _showing.value = true
         var closing = false
         fun close() {
             if (closing) return
             closing = true
-            layer.animate().alpha(0f).setDuration(FADE_MS).withEndAction { parent.removeView(layer) }.start()
+            layer.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
+                parent.removeView(layer)
+                _showing.value = false
+            }.start()
         }
         layer.setOnClickListener { close() }
         // La animación parte cuando la capa ya se ve (al abrir, el splash del sistema la tapa

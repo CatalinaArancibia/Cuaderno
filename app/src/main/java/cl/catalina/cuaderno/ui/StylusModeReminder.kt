@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,7 +74,9 @@ object StylusModeReminder {
 fun StylusModeReminderDialog() {
     val context = LocalContext.current
     var visible by remember { mutableStateOf(StylusModeReminder.shouldShow(context)) }
-    if (!visible) return
+    // Espera a que termine la bienvenida (el diálogo es otra ventana y quedaría encima del gato).
+    val splashShowing by SplashOverlay.showing.collectAsState()
+    if (!visible || splashShowing) return
     fun close() {
         StylusModeReminder.markShown(context)
         visible = false

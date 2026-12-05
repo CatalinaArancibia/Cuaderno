@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -234,7 +235,9 @@ private object CoverBitmapCache {
 @Composable
 private fun rememberCoverBitmap(fileName: String): ImageBitmap? {
     val app = LocalContext.current.applicationContext as CuadernoApplication
-    val bitmap by produceState(CoverBitmapCache.cache.get(fileName), fileName) {
+    // key(fileName): produceState recuerda su valor SIN clave, así que al cambiar de portada se
+    // quedaba con la imagen anterior (y el "ya está cargada" impedía leer la nueva).
+    val bitmap by key(fileName) { produceState(CoverBitmapCache.cache.get(fileName), fileName) {
         if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             val file = app.repository.files.coverFile(fileName)
@@ -246,6 +249,6 @@ private fun rememberCoverBitmap(fileName: String): ImageBitmap? {
                 ?.asImageBitmap()
                 ?.also { CoverBitmapCache.cache.put(fileName, it) }
         }
-    }
+    } }
     return bitmap
 }
