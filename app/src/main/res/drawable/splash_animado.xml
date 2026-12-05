@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Splash animado: la cabeza del gato asoma desde el borde inferior. GENERADO desde
+     docs/splash/splash_animado.json con docs/splash/lottie2avd.py (frames 11-77 en 1500 ms).
+     No editar a mano: cambia el .json y vuelve a convertir. Lo muestra ui/SplashOverlay.kt. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="246.06dp" android:height="188.39dp" android:viewportWidth="984.23" android:viewportHeight="753.54">
+            <group android:translateX="-228.03" android:translateY="-1806.46">
+            <group android:name="sube" android:translateY="710">
+            <group android:translateX="578" android:translateY="2556" android:scaleX="1.83" android:scaleY="1.83">
+                <group android:name="capa4" android:translateX="-336.06" android:translateY="-398.91">
+                    <group android:translateX="335.99" android:translateY="508.49"><path android:fillColor="#FF212121" android:pathData="M335.69,-454.42 C335.74,-489.21 294.55,-507.63 268.65,-484.39 C268.65,-484.39 156.97,-384.22 156.97,-384.22 C156.97,-384.22 -1.72,-384.44 -1.72,-384.44 C-1.72,-384.44 -113.11,-484.94 -113.11,-484.94 C-138.95,-508.24 -180.19,-489.94 -180.24,-455.15 C-180.24,-455.15 -181.23,361.5 -181.23,361.5 C-201.18,339.63 -219.32,302.66 -219.71,240.44 C-219.91,208.61 -245.75,182.94 -277.53,182.89 C-277.68,182.89 -277.83,182.89 -277.99,182.89 C-309.97,183.09 -335.74,209.19 -335.53,241.17 C-334.33,431.94 -209.75,498.72 -144.05,507.37 C-141.51,507.71 -138.99,507.87 -136.5,507.88 C-135.26,507.88 -134.05,507.79 -132.83,507.71 C-132.83,507.71 181.21,508.16 181.21,508.16 C240.14,508.24 290.89,473.1 313.55,422.6 C327,398.97 334.64,367.23 334.64,325.36 C334.64,325.36 335,26.53 335,26.53 C335,26.53 334.97,26.53 334.97,26.53 C334.97,26.53 335,26.53 335,26.53 C335,26.53 335.69,-454.42 335.69,-454.42 Z" /></group>
+                    <group android:translateX="516.17" android:translateY="329.23"><path android:fillColor="#FFA6BF91" android:pathData="M-67.01,0 C-67.01,37.01 -37.01,67.01 0,67.01 C37.01,67.01 67.01,37.01 67.01,-0 C67.01,-37.01 37.01,-67.01 0,-67.01 C-37.01,-67.01 -67.01,-37.01 -67.01,0 Z" /></group>
+                    <group android:translateX="299.26" android:translateY="329.23"><path android:fillColor="#FFA6BF91" android:pathData="M-67.01,0 C-67.01,37.01 -37.01,67.01 0,67.01 C37.01,67.01 67.01,37.01 67.01,-0 C67.01,-37.01 37.01,-67.01 0,-67.01 C-37.01,-67.01 -67.01,-37.01 -67.01,0 Z" /></group>
+                    <group android:translateX="407.72" android:translateY="410.81"><path android:fillColor="#FF6D6D6D" android:pathData="M-58.82,-3.37 C-52.73,-3.37 -47.8,1.57 -47.8,7.66 C-47.8,17.8 -39.55,26.04 -29.41,26.04 C-19.27,26.04 -11.03,17.79 -11.03,7.66 C-11.03,7.56 -11,7.46 -11,7.36 C-11,7.26 -11.03,7.17 -11.03,7.07 C-11.03,7.07 -11.03,-13.26 -11.03,-13.26 C-20.59,-17.69 -27.27,-26.96 -27.27,-33.09 C-27.27,-41.38 -15.06,-48.1 0,-48.1 C15.06,-48.1 27.27,-41.38 27.27,-33.09 C27.27,-26.96 20.59,-17.69 11.03,-13.26 C11.03,-13.26 11.03,7.07 11.03,7.07 C11.03,7.17 11,7.26 11,7.36 C11,7.46 11.03,7.56 11.03,7.66 C11.03,17.79 19.27,26.04 29.41,26.04 C39.55,26.04 47.79,17.79 47.79,7.66 C47.79,1.57 52.74,-3.37 58.82,-3.37 C64.91,-3.37 69.85,1.57 69.85,7.66 C69.85,29.96 51.71,48.1 29.41,48.1 C17.82,48.1 7.38,43.17 0,35.33 C-7.38,43.17 -17.82,48.1 -29.41,48.1 C-51.71,48.1 -69.85,29.96 -69.85,7.66 C-69.85,1.57 -64.91,-3.37 -58.82,-3.37 Z" /></group>
+                </group>
+                <group android:name="capa2" android:translateX="-74.21" android:translateY="-118.82">
+                    <group android:translateX="48.04" android:translateY="48.05"><path android:fillColor="#FF212121" android:pathData="M-47.79,0 C-47.79,26.4 -26.4,47.79 -0,47.79 C26.39,47.79 47.79,26.39 47.79,-0 C47.79,-26.4 26.4,-47.79 0,-47.79 C-26.4,-47.79 -47.79,-26.4 -47.79,0 Z" /></group>
+                </group>
+                <group android:name="capa3" android:translateX="124.71" android:translateY="-116.63">
+                    <group android:translateX="48.05" android:translateY="48.05"><path android:fillColor="#FF212121" android:pathData="M-47.79,0 C-47.79,26.4 -26.4,47.79 -0,47.79 C26.39,47.79 47.79,26.39 47.79,-0 C47.79,-26.4 26.39,-47.79 -0,-47.79 C-26.4,-47.79 -47.79,-26.4 -47.79,0 Z" /></group>
+                </group>
+            </group>
+            </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="capa2"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="translateX" android:valueFrom="-74.21" android:valueTo="-97.16" android:valueType="floatType" android:startOffset="432" android:duration="114"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+        <objectAnimator android:propertyName="translateY" android:valueFrom="-118.82" android:valueTo="-133.02" android:valueType="floatType" android:startOffset="432" android:duration="114"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+        <objectAnimator android:propertyName="translateX" android:valueFrom="-97.16" android:valueTo="-70.94" android:valueType="floatType" android:startOffset="545" android:duration="614"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+        <objectAnimator android:propertyName="translateX" android:valueFrom="-70.94" android:valueTo="-74.21" android:valueType="floatType" android:startOffset="1159" android:duration="114"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+        <objectAnimator android:propertyName="translateY" android:valueFrom="-133.02" android:valueTo="-118.82" android:valueType="floatType" android:startOffset="1159" android:duration="114"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+    </set></aapt:attr></target>
+    <target android:name="capa3"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="translateX" android:valueFrom="124.71" android:valueTo="118.16" android:valueType="floatType" android:startOffset="432" android:duration="114"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+        <objectAnimator android:propertyName="translateY" android:valueFrom="-116.63" android:valueTo="-130.84" android:valueType="floatType" android:startOffset="432" android:duration="114"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+        <objectAnimator android:propertyName="translateX" android:valueFrom="118.16" android:valueTo="146.57" android:valueType="floatType" android:startOffset="545" android:duration="614"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+        <objectAnimator android:propertyName="translateY" android:valueFrom="-130.84" android:valueTo="-131.93" android:valueType="floatType" android:startOffset="545" android:duration="614"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+        <objectAnimator android:propertyName="translateX" android:valueFrom="146.57" android:valueTo="124.71" android:valueType="floatType" android:startOffset="1159" android:duration="114"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+        <objectAnimator android:propertyName="translateY" android:valueFrom="-131.93" android:valueTo="-116.63" android:valueType="floatType" android:startOffset="1159" android:duration="114"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+    </set></aapt:attr></target>
+    <target android:name="sube"><aapt:attr name="android:animation"><set>
+        <objectAnimator android:propertyName="translateY" android:valueFrom="710" android:valueTo="0" android:valueType="floatType" android:startOffset="0" android:duration="295"><aapt:attr name="android:interpolator"><pathInterpolator android:controlX1="0.17" android:controlY1="0.17" android:controlX2="0.83" android:controlY2="0.83" /></aapt:attr></objectAnimator>
+    </set></aapt:attr></target>
+</animated-vector>

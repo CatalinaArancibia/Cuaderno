@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+: splash del sistema en blanco y sin ícono; el gato lo dibuja la app (ui/SplashOverlay.kt, ver docs/SPLASH_LEEME.md). -->
+    <style name="Theme.Cuaderno" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/fondo_ventana</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_fondo</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_vacio</item>
+    </style>
+</resources>

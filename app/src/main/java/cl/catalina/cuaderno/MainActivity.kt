@@ -53,13 +53,14 @@ class MainActivity : ComponentActivity() {
             isClickable = false
             isFocusable = false
         }
-        setContentView(
-            FrameLayout(this).apply {
-                addView(canvas, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(inkSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(ui, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            },
-        )
+        val root = FrameLayout(this).apply {
+            addView(canvas, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(inkSurface, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(ui, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        setContentView(root)
+        // Bienvenida (el gato que asoma desde abajo), encima de todo y solo al abrir la app.
+        if (savedInstanceState == null) cl.catalina.cuaderno.ui.SplashOverlay.attach(this, root)
         canvas.attachLowLatency(inkSurface)
     }
 

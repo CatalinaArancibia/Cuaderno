@@ -5,4 +5,6 @@
     <color name="mesa">#FFF7F4EE</color>
     <!-- Ícono de la app -->
     <color name="icono_fondo">#FFF7F4EE</color>
+    <!-- Fondo del splash (el gato que asoma desde abajo). -->
+    <color name="splash_fondo">#FFFFFFFF</color>
 </resources>
