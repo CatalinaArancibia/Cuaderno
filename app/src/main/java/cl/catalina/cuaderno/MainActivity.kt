@@ -3,6 +3,7 @@ package cl.catalina.cuaderno
 import android.os.Bundle
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
+import kotlinx.coroutines.launch
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
@@ -60,6 +61,18 @@ class MainActivity : ComponentActivity() {
             },
         )
         canvas.attachLowLatency(inkSurface)
+    }
+
+    /**
+     * Al salir de la app (o ir a otra), respaldo automático en Descargas/Cuaderno/Respaldos
+     * automáticos si hubo cambios y pasaron 10 min desde el anterior (ver BackupManager).
+     */
+    override fun onStop() {
+        super.onStop()
+        val app = application as CuadernoApplication
+        app.appScope.launch {
+            cl.catalina.cuaderno.export.BackupManager.autoBackupIfNeeded(app, app.repository)
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

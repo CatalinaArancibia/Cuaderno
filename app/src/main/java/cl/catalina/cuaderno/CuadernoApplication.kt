@@ -43,6 +43,8 @@ class CuadernoApplication : Application() {
         // Limpieza de imágenes que ya no se usan (en segundo plano, sin demorar el inicio).
         appScope.launch { runCatching { repository.cleanUnusedImages() } }
         appScope.launch { runCatching { repository.cleanUnusedAudio() } }
+        // Portadas incluidas en la app (assets/portadas) → galería "Mis imágenes", una sola vez.
+        appScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { repository.files.seedDefaultCovers() } }
         // Indexa lo que haya quedado pendiente (p. ej., páginas editadas antes de cerrar la app).
         IndexWorker.schedule(this, delaySeconds = 10)
     }

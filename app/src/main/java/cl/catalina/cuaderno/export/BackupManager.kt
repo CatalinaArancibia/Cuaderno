@@ -38,24 +38,81 @@ object BackupManager {
     /** Crea el respaldo en Descargas/Cuaderno. Devuelve dónde quedó. */
     suspend fun create(context: Context, repo: NotebookRepository): String = withContext(Dispatchers.IO) {
         repo.checkpointDatabase()
-        val dbFile = context.getDatabasePath(CuadernoDatabase.FILE_NAME)
         DownloadsSaver.save(context, DownloadsSaver.stamped("Respaldo Cuaderno", "zip"), "application/zip") { out ->
-            ZipOutputStream(out.buffered()).use { zip ->
-                zip.putNextEntry(ZipEntry(INFO_ENTRY))
-                zip.write("Respaldo de Cuaderno\nversion_bd=${CuadernoDatabase.VERSION}\nfecha=${System.currentTimeMillis()}\n".toByteArray())
-                zip.closeEntry()
-                zip.putNextEntry(ZipEntry(DB_ENTRY))
-                dbFile.inputStream().use { it.copyTo(zip) }
-                zip.closeEntry()
-                for (dir in DATA_DIRS) {
-                    File(context.filesDir, dir).listFiles()?.forEach { f ->
-                        if (!f.isFile) return@forEach
-                        zip.putNextEntry(ZipEntry("$dir/${f.name}"))
-                        f.inputStream().use { it.copyTo(zip) }
-                        zip.closeEntry()
-                    }
+            writeZip(context, out)
+        }
+    }
+
+    private fun writeZip(context: Context, out: java.io.OutputStream) {
+        val dbFile = context.getDatabasePath(CuadernoDatabase.FILE_NAME)
+        ZipOutputStream(out.buffered()).use { zip ->
+            zip.putNextEntry(ZipEntry(INFO_ENTRY))
+            zip.write("Respaldo de Cuaderno\nversion_bd=${CuadernoDatabase.VERSION}\nfecha=${System.currentTimeMillis()}\n".toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry(DB_ENTRY))
+            dbFile.inputStream().use { it.copyTo(zip) }
+            zip.closeEntry()
+            for (dir in DATA_DIRS) {
+                File(context.filesDir, dir).listFiles()?.forEach { f ->
+                    if (!f.isFile) return@forEach
+                    zip.putNextEntry(ZipEntry("$dir/${f.name}"))
+                    f.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
                 }
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ respaldo automático
+    // Copia completa en Descargas/Cuaderno/Respaldos automáticos al salir de la app (o al ir a
+    // otra), si hubo cambios y pasaron al menos 10 minutos desde la anterior. Se guardan las
+    // últimas AUTO_KEEP. Esos archivos quedan en el dispositivo aunque se desinstale la app, y se
+    // recuperan con "Restaurar copia de seguridad".
+
+    const val AUTO_SUBFOLDER = "Respaldos automáticos"
+    private const val AUTO_KEEP = 3
+    private const val AUTO_MIN_INTERVAL_MS = 10 * 60 * 1000L
+    private const val AUTO_PREFS = "respaldo"
+    private val autoMutex = kotlinx.coroutines.sync.Mutex()
+
+    private fun autoPrefs(context: Context) = context.getSharedPreferences(AUTO_PREFS, Context.MODE_PRIVATE)
+
+    fun isAutoEnabled(context: Context) = autoPrefs(context).getBoolean("automatico", true)
+
+    fun setAutoEnabled(context: Context, enabled: Boolean) {
+        autoPrefs(context).edit().putBoolean("automatico", enabled).apply()
+    }
+
+    /** Hora del último respaldo automático (0 = ninguno). */
+    fun lastAutoBackup(context: Context) = autoPrefs(context).getLong("autoAt", 0L)
+
+    /** Última vez que se escribió la base de datos (el WAL cambia con cada guardado). */
+    private fun dataStamp(context: Context): Long {
+        val db = context.getDatabasePath(CuadernoDatabase.FILE_NAME)
+        return maxOf(db.lastModified(), File(db.path + "-wal").lastModified())
+    }
+
+    /** Hace el respaldo automático si corresponde. No lanza excepciones (solo anota el error). */
+    suspend fun autoBackupIfNeeded(context: Context, repo: NotebookRepository) = withContext(Dispatchers.IO) {
+        if (!isAutoEnabled(context) || !autoMutex.tryLock()) return@withContext
+        try {
+            val prefs = autoPrefs(context)
+            val lastAt = prefs.getLong("autoAt", 0L)
+            if (lastAt != 0L && dataStamp(context) <= prefs.getLong("autoStamp", 0L)) return@withContext // sin cambios
+            if (System.currentTimeMillis() - lastAt < AUTO_MIN_INTERVAL_MS) return@withContext
+            repo.checkpointDatabase()
+            DownloadsSaver.save(
+                context, DownloadsSaver.stamped("Respaldo automático", "zip"), "application/zip", AUTO_SUBFOLDER,
+            ) { out -> writeZip(context, out) }
+            prefs.edit()
+                .putLong("autoAt", System.currentTimeMillis())
+                .putLong("autoStamp", dataStamp(context))
+                .apply()
+            DownloadsSaver.pruneOldest(context, AUTO_SUBFOLDER, keep = AUTO_KEEP)
+        } catch (e: Exception) {
+            Log.w(TAG, "Respaldo automático fallido", e)
+        } finally {
+            autoMutex.unlock()
         }
     }
 

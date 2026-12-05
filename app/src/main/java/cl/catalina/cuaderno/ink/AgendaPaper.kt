@@ -137,10 +137,10 @@ internal object AgendaRenderer {
         val dark = paper.color == PaperColor.DARK
         return if (dark) Inks(
             strong = 0xDDFFFFFF.toInt(), muted = 0x99FFFFFF.toInt(), faint = 0x55FFFFFF,
-            box = 0x40FFFFFF, grid = 0x1CFFFFFF, holiday = 0x33E88B71, weekend = 0xFFE8A08C.toInt(),
+            box = 0x5CFFFFFF, grid = 0x30FFFFFF, holiday = 0x33E88B71, weekend = 0xFFE8A08C.toInt(),
         ) else Inks(
             strong = 0xE01C1C18.toInt(), muted = 0x991C1C18.toInt(), faint = 0x5C1C1C18,
-            box = 0x2E1C1C18, grid = paper.color.lineArgb, holiday = 0x14B84A32, weekend = 0xCCB84A32.toInt(),
+            box = 0x4A1C1C18, grid = paper.color.lineArgb, holiday = 0x14B84A32, weekend = 0xCCB84A32.toInt(),
         )
     }
 

@@ -41,11 +41,8 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -169,6 +166,8 @@ fun EditorScreen(
         // El lienzo es una View nativa que vive DEBAJO de esta capa de Compose (ver MainActivity):
         // así recibe la entrada directamente de Android. Aquí solo se le pasan el estado y los callbacks.
         val view = LocalDrawingView.current
+        // La mesa usa el mismo fondo que la biblioteca (puede haber cambiado desde la última vez).
+        LaunchedEffect(view) { view.refreshDesk() }
         // Photo Picker de Android: elegir una imagen sin pedir permisos de almacenamiento.
         val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {

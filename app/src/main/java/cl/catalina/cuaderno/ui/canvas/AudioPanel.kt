@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -87,11 +85,11 @@ fun AudioPanel(
                                 label = { Text("${if (r.id == state.selectedId && state.playing) "❚❚" else "▶"}  ${i + 1} · ${mmss(r.durationMs)}") },
                                 modifier = Modifier.padding(end = 6.dp),
                             )
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(text = { Text("Eliminar grabación") }, onClick = { menu = false; onDelete(r.id) })
+                            cl.catalina.cuaderno.ui.theme.GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                cl.catalina.cuaderno.ui.theme.GlassMenuItem("Eliminar grabación", { menu = false; onDelete(r.id) })
                             }
                         }
-                        if (r.id == state.selectedId) TextButton(onClick = { menu = true }) { Text("⋮") }
+                        if (r.id == state.selectedId) cl.catalina.cuaderno.ui.theme.GlassIconButton(cl.catalina.cuaderno.ui.theme.Sym.moreVert, "Opciones de la grabación", { menu = true })
                     }
                 }
                 val sel = state.recordings.firstOrNull { it.id == state.selectedId }

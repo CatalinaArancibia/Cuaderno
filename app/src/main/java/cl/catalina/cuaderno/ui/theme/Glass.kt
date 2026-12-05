@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -424,6 +425,28 @@ fun GlassMenu(
         border = glassEdge(),
         content = content,
     )
+}
+
+/**
+ * Campo desplegable de vidrio (reemplaza al OutlinedButton de Material que abría un menú):
+ * píldora con el valor elegido en bodyLarge y la flecha expand_more. Va dentro de un Box junto
+ * a su [GlassMenu].
+ */
+@Composable
+fun GlassDropdownField(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = Cuaderno.colors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .heightIn(min = Sizes.touch)
+            .glass(CircleShape, elevation = Shadows.none)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(start = Spacing.m, end = Spacing.s),
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = c.ink, maxLines = 1)
+        Spacer(Modifier.width(Spacing.xs))
+        SymbolIcon(Sym.expandMore, null, tint = c.inkMuted)
+    }
 }
 
 /** Opción de un [GlassMenu], con ícono opcional. */

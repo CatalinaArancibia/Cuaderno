@@ -516,7 +516,81 @@ class DrawingView(context: Context) : View(context) {
         shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
     }
 
-    private fun drawDesk(c: Canvas) = c.drawPaint(deskPaint)
+    private fun drawDesk(c: Canvas) {
+        val img = deskImage
+        when {
+            img != null -> {
+                // Imagen de la biblioteca, desenfocada y velada, cubriendo la vista (centrada).
+                val s = maxOf(width / img.width.toFloat(), height / img.height.toFloat())
+                deskImageMatrix.setScale(s, s)
+                deskImageMatrix.postTranslate((width - img.width * s) / 2f, (height - img.height * s) / 2f)
+                c.drawColor(deskColor)
+                c.drawBitmap(img, deskImageMatrix, bitmapPaint)
+            }
+            deskPlain -> c.drawColor(deskColor)
+            else -> c.drawPaint(deskPaint)
+        }
+    }
+
+    // ------------------------------------------------------------------ fondo de la mesa
+    // El mismo fondo que la biblioteca (preferencia "fondoBiblioteca" en "interfaz"): puntos,
+    // liso o la imagen propia. La imagen se ve más desenfocada y tenue que en la biblioteca para
+    // que el foco quede en la hoja. Se prepara una vez (en un hilo aparte) y queda en la caché base.
+
+    private var deskImage: Bitmap? = null
+    private var deskPlain = false
+    private var deskKey = ""
+    private val deskImageMatrix = Matrix()
+
+    /** Lee el fondo elegido en la biblioteca; si cambió, rehace la mesa. Llamar al abrir el editor. */
+    fun refreshDesk() {
+        val prefs = context.getSharedPreferences("interfaz", Context.MODE_PRIVATE)
+        val file = java.io.File(java.io.File(context.filesDir, "fondo"), "biblioteca.jpg")
+        val chosen = prefs.getString("fondoBiblioteca", null)
+            ?: if (prefs.getBoolean("puntosBiblioteca", true)) "DOTS" else "PLAIN"
+        val mode = if (chosen == "IMAGE" && !file.exists()) "DOTS" else chosen
+        val key = if (mode == "IMAGE") "IMAGE:" + prefs.getLong("fondoVersion", 0L) else mode
+        if (key == deskKey) return
+        deskKey = key
+        if (mode != "IMAGE") {
+            deskImage = null
+            deskPlain = mode == "PLAIN"
+            rebuildCachesSoon()
+            return
+        }
+        val veil = if (nightUi) 0xA61C1D21.toInt() else 0x94F7F4EE.toInt() // color papel al 65 % / 58 %
+        Thread({
+            val bmp = runCatching { loadDeskImage(file, veil) }.getOrNull()
+            post {
+                if (deskKey != key) return@post
+                deskImage = bmp
+                deskPlain = false
+                rebuildCachesSoon()
+            }
+        }, "mesa").start()
+    }
+
+    /** Imagen chica (≈ 320 px), desenfocada y con el velo color papel encima. */
+    private fun loadDeskImage(file: java.io.File, veil: Int): Bitmap? {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 640) sample *= 2
+        val src = android.graphics.BitmapFactory.decodeFile(
+            file.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: return null
+        val k = 320f / maxOf(src.width, src.height)
+        val scaled = Bitmap.createScaledBitmap(
+            src, (src.width * k).roundToInt().coerceAtLeast(1), (src.height * k).roundToInt().coerceAtLeast(1), true,
+        )
+        val small = scaled.copy(Bitmap.Config.ARGB_8888, true)
+        if (scaled !== src) scaled.recycle()
+        src.recycle()
+        GlassBackdrop.boxBlur(small, 4)
+        Canvas(small).drawColor(veil)
+        return small
+    }
 
     private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE

@@ -20,15 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -129,13 +126,13 @@ private fun OutlineRow(
                 modifier = Modifier.weight(1f),
             )
             Text(pageNumber?.toString() ?: "—", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            DialogButton(onClick = { menu = true }) { Text("⋮") }
+            cl.catalina.cuaderno.ui.theme.GlassIconButton(cl.catalina.cuaderno.ui.theme.Sym.moreVert, "Opciones del título", { menu = true })
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Editar…") }, onClick = { menu = false; onEdit(item) })
-            if (item.level > 1) DropdownMenuItem(text = { Text("Subir nivel") }, onClick = { menu = false; onUpdate(item.copy(level = item.level - 1)) })
-            if (item.level < 3) DropdownMenuItem(text = { Text("Bajar nivel") }, onClick = { menu = false; onUpdate(item.copy(level = item.level + 1)) })
-            DropdownMenuItem(text = { Text("Eliminar", color = MaterialTheme.colorScheme.error) }, onClick = { menu = false; onDelete(item.id) })
+        cl.catalina.cuaderno.ui.theme.GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            cl.catalina.cuaderno.ui.theme.GlassMenuItem("Editar…", { menu = false; onEdit(item) })
+            if (item.level > 1) cl.catalina.cuaderno.ui.theme.GlassMenuItem("Subir nivel", { menu = false; onUpdate(item.copy(level = item.level - 1)) })
+            if (item.level < 3) cl.catalina.cuaderno.ui.theme.GlassMenuItem("Bajar nivel", { menu = false; onUpdate(item.copy(level = item.level + 1)) })
+            cl.catalina.cuaderno.ui.theme.GlassMenuItem("Eliminar", { menu = false; onDelete(item.id) }, danger = true)
         }
     }
 }

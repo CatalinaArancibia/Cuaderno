@@ -34,15 +34,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -291,14 +288,15 @@ fun NewNotebookDialog(
                 Spacer(Modifier.height(12.dp))
                 Text("Categoría", style = MaterialTheme.typography.labelLarge)
                 Box {
-                    OutlinedButton(onClick = { categoryMenu = true }) {
-                        Text(categories.firstOrNull { it.id == categoryId }?.name ?: "Sin categoría")
-                    }
-                    DropdownMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
+                    cl.catalina.cuaderno.ui.theme.GlassDropdownField(
+                        categories.firstOrNull { it.id == categoryId }?.name ?: "Sin categoría",
+                        onClick = { categoryMenu = true },
+                    )
+                    cl.catalina.cuaderno.ui.theme.GlassMenu(expanded = categoryMenu, onDismissRequest = { categoryMenu = false }) {
                         for (c in categories) {
-                            DropdownMenuItem(text = { Text(c.name) }, onClick = { categoryId = c.id; categoryMenu = false })
+                            cl.catalina.cuaderno.ui.theme.GlassMenuItem(c.name, { categoryId = c.id; categoryMenu = false })
                         }
-                        DropdownMenuItem(text = { Text("Sin categoría") }, onClick = { categoryId = null; categoryMenu = false })
+                        cl.catalina.cuaderno.ui.theme.GlassMenuItem("Sin categoría", { categoryId = null; categoryMenu = false })
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -348,9 +346,9 @@ private fun AgendaOptionsPicker(
         cl.catalina.cuaderno.ui.theme.GlassIconButton(cl.catalina.cuaderno.ui.theme.Sym.chevronRight, "Año siguiente", { onChange(o.copy(year = o.year + 1)) })
         Spacer(Modifier.width(12.dp))
         Box {
-            OutlinedButton(onClick = { monthMenu = true }) { Text(AgendaLayout.monthName(o.startMonth)) }
-            DropdownMenu(expanded = monthMenu, onDismissRequest = { monthMenu = false }) {
-                for (m in 1..12) DropdownMenuItem(text = { Text(AgendaLayout.monthName(m)) }, onClick = { onChange(o.copy(startMonth = m)); monthMenu = false })
+            cl.catalina.cuaderno.ui.theme.GlassDropdownField(AgendaLayout.monthName(o.startMonth), onClick = { monthMenu = true })
+            cl.catalina.cuaderno.ui.theme.GlassMenu(expanded = monthMenu, onDismissRequest = { monthMenu = false }) {
+                for (m in 1..12) cl.catalina.cuaderno.ui.theme.GlassMenuItem(AgendaLayout.monthName(m), { onChange(o.copy(startMonth = m)); monthMenu = false })
             }
         }
     }

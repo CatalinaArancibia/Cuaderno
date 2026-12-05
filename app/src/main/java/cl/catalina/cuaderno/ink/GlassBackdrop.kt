@@ -97,12 +97,12 @@ class GlassBackdrop(private val onReady: () -> Unit) {
         blurred = null
     }
 
-    private companion object {
+    internal companion object {
         /** La copia es 8 veces más chica: el desenfoque es barato y casi no usa memoria. */
-        const val SCALE = 8
+        private const val SCALE = 8
         /** Radio del desenfoque en píxeles de la copia (≈ 40 px de pantalla tras 3 pasadas). */
-        const val RADIUS = 3
-        val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "vidrio").apply { priority = Thread.MIN_PRIORITY } }
+        private const val RADIUS = 3
+        private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "vidrio").apply { priority = Thread.MIN_PRIORITY } }
 
         /** Desenfoque de caja de 3 pasadas (se parece a uno gaussiano). */
         fun boxBlur(bmp: Bitmap, radius: Int) {

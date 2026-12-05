@@ -23,14 +23,15 @@ object DownloadsSaver {
      * Crea [fileName] y deja que [write] escriba su contenido. Devuelve dónde quedó, para mostrarlo.
      * Si [write] falla, el archivo a medio escribir se borra.
      */
-    fun save(context: Context, fileName: String, mime: String, write: (OutputStream) -> Unit): String {
+    fun save(context: Context, fileName: String, mime: String, subfolder: String? = null, write: (OutputStream) -> Unit): String {
+        val folder = if (subfolder == null) FOLDER else "$FOLDER/$subfolder"
         val safeName = fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, safeName)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER")
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$folder")
                 // "Pendiente" mientras se escribe: otras apps no ven un archivo incompleto.
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
@@ -43,9 +44,9 @@ object DownloadsSaver {
                 resolver.delete(uri, null, null)
                 throw e
             }
-            return "Descargas/$FOLDER/$safeName"
+            return "Descargas/$folder/$safeName"
         } else {
-            val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), FOLDER).apply { mkdirs() }
+            val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), folder).apply { mkdirs() }
             val file = File(dir, safeName)
             try {
                 file.outputStream().use(write)
@@ -54,6 +55,35 @@ object DownloadsSaver {
                 throw e
             }
             return file.path
+        }
+    }
+
+    /**
+     * Borra los archivos más viejos de Descargas/Cuaderno/[subfolder] y deja los [keep] más nuevos.
+     * Solo ve los archivos que creó esta instalación de la app (los de antes de reinstalar quedan).
+     */
+    fun pruneOldest(context: Context, subfolder: String, keep: Int) {
+        val folder = "$FOLDER/$subfolder"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val uris = ArrayList<android.net.Uri>()
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Downloads._ID),
+                "${MediaStore.Downloads.RELATIVE_PATH} = ?",
+                arrayOf("${Environment.DIRECTORY_DOWNLOADS}/$folder/"),
+                "${MediaStore.Downloads.DATE_ADDED} DESC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    uris += android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0))
+                }
+            }
+            uris.drop(keep).forEach { runCatching { resolver.delete(it, null, null) } }
+        } else {
+            File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), folder).listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                ?.drop(keep)
+                ?.forEach { it.delete() }
         }
     }
 

@@ -27,13 +27,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -135,8 +132,8 @@ fun StickerLibraryDialog(
                                 DialogButton(onClick = { onFavorite(s.id, !s.favorite) }, modifier = Modifier.align(Alignment.TopEnd).size(36.dp)) {
                                     Text(if (s.favorite) "★" else "☆")
                                 }
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                    DropdownMenuItem(text = { Text("Eliminar sticker") }, onClick = { menu = false; onDelete(s.id) })
+                                cl.catalina.cuaderno.ui.theme.GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    cl.catalina.cuaderno.ui.theme.GlassMenuItem("Eliminar sticker", { menu = false; onDelete(s.id) })
                                 }
                             }
                             Text(s.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -184,8 +181,8 @@ fun TemplatePickerDialog(
                                     .combinedClickable(onClick = { onPick(t.id) }, onLongClick = { menu = true }),
                             ) {
                                 rememberFileImage(thumbOf(t))?.let { Image(it, contentDescription = t.name) }
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                    DropdownMenuItem(text = { Text("Eliminar plantilla") }, onClick = { menu = false; onDelete(t.id) })
+                                cl.catalina.cuaderno.ui.theme.GlassMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    cl.catalina.cuaderno.ui.theme.GlassMenuItem("Eliminar plantilla", { menu = false; onDelete(t.id) })
                                 }
                             }
                             Spacer(Modifier.height(4.dp))

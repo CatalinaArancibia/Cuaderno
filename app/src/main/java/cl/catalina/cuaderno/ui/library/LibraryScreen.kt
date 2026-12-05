@@ -219,6 +219,16 @@ fun LibraryScreen(
                             GlassMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
                                 GlassMenuItem("Crear copia de seguridad", { topMenu = false; vm.createBackup() }, Sym.backup)
                                 GlassMenuItem("Restaurar copia de seguridad…", { topMenu = false; confirmRestore = true }, Sym.restore)
+                                val ctx = androidx.compose.ui.platform.LocalContext.current
+                                var autoBackup by remember { mutableStateOf(cl.catalina.cuaderno.export.BackupManager.isAutoEnabled(ctx)) }
+                                GlassMenuItem(
+                                    if (autoBackup) "Respaldo automático: activado" else "Respaldo automático: desactivado",
+                                    {
+                                        autoBackup = !autoBackup
+                                        cl.catalina.cuaderno.export.BackupManager.setAutoEnabled(ctx, autoBackup)
+                                    },
+                                    Sym.backup,
+                                )
                                 for (b in LibraryBackground.entries) {
                                     if (b == background || b == LibraryBackground.IMAGE) continue
                                     GlassMenuItem(b.label, { topMenu = false; vm.setBackground(b) }, Sym.texture)
@@ -313,7 +323,8 @@ fun LibraryScreen(
         ConfirmDialog(
             title = "¿Restaurar una copia de seguridad?",
             message = "Se REEMPLAZARÁ todo lo que hay ahora en la app (cuadernos, páginas, imágenes y PDFs) " +
-                "por el contenido de la copia. Si quieres conservar lo actual, crea antes una copia de seguridad.",
+                "por el contenido de la copia. Si quieres conservar lo actual, crea antes una copia de seguridad.\n\n" +
+                "Los respaldos automáticos están en Descargas/Cuaderno/Respaldos automáticos.",
             confirmLabel = "Elegir archivo",
             onConfirm = { confirmRestore = false; restorePicker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
             onDismiss = { confirmRestore = false },

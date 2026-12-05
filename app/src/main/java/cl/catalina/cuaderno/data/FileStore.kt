@@ -57,6 +57,40 @@ class FileStore(private val context: Context) {
         coversDir.listFiles { f -> f.name.startsWith(USER_COVER_PREFIX) }
             ?.sortedByDescending { it.lastModified() }?.map { it.name }.orEmpty()
 
+    /**
+     * Portadas que vienen con la app: cada imagen de assets/portadas/ (jpg, png o webp) se copia
+     * UNA vez a "Mis imágenes" (cover_default_<nombre>.jpg), reducida como las importadas.
+     * Se recuerda cuáles ya se copiaron (prefs "interfaz" → "portadasIncluidas"), así que si
+     * quitas una de la galería no vuelve a aparecer, y las nuevas que se agreguen a la carpeta
+     * aparecen en la siguiente versión de la app.
+     */
+    fun seedDefaultCovers() {
+        val prefs = context.getSharedPreferences("interfaz", Context.MODE_PRIVATE)
+        val done = prefs.getStringSet("portadasIncluidas", emptySet()).orEmpty().toMutableSet()
+        val assets = context.assets.list(DEFAULT_COVERS_ASSETS).orEmpty()
+            .filter { n -> n.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "webp") }
+            .filter { it !in done }
+        if (assets.isEmpty()) return
+        for (asset in assets) {
+            runCatching {
+                val decoded = context.assets.open("$DEFAULT_COVERS_ASSETS/$asset").use { BitmapFactory.decodeStream(it) }
+                    ?: error("imagen ilegible")
+                val scale = MAX_COVER_PX.toFloat() / max(decoded.width, decoded.height)
+                val bmp = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(decoded, (decoded.width * scale).roundToInt(), (decoded.height * scale).roundToInt(), true)
+                        .also { if (it !== decoded) decoded.recycle() }
+                } else decoded
+                val base = asset.substringBeforeLast('.').lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                coverFile("${USER_COVER_PREFIX}default_$base.jpg").outputStream().use {
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, it)
+                }
+                bmp.recycle()
+                done += asset
+            }
+        }
+        prefs.edit().putStringSet("portadasIncluidas", done).apply()
+    }
+
     fun deleteCover(name: String?) {
         if (name != null) coverFile(name).delete()
     }
@@ -156,6 +190,8 @@ class FileStore(private val context: Context) {
     private companion object {
         const val USER_COVER_PREFIX = "cover_"
         const val PDF_COVER_PREFIX = "pdfcover_"
+        /** Carpeta de assets con las portadas que vienen con la app (app/src/main/assets/portadas). */
+        const val DEFAULT_COVERS_ASSETS = "portadas"
         const val MAX_COVER_PX = 1200
         const val MAX_IMAGE_PX = 2048
     }

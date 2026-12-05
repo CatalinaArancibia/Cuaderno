@@ -1,0 +1,10 @@
+Portadas que vienen con la app
+==============================
+
+Pon aquí imágenes .jpg, .png o .webp (de preferencia verticales, proporción A4 = 210 × 297,
+por ejemplo 1200 × 1697 px). Al abrir la app, cada imagen nueva se copia UNA vez a la galería
+"Mis imágenes" del selector de portada. Si quitas una de la galería no vuelve a aparecer.
+
+Nombres: solo letras, números y guiones bajos (sin espacios ni tildes), p. ej. "flores_azules.jpg".
+Para que una portada nueva aparezca hay que compilar e instalar la app de nuevo.
+Este archivo LEEME.txt se ignora.

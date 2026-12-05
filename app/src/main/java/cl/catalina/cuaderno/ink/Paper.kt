@@ -31,10 +31,10 @@ enum class PaperType(val label: String) {
 
 /** Colores de papel, con el color de sus líneas y puntos. */
 enum class PaperColor(val label: String, val argb: Int, val lineArgb: Int, val dotArgb: Int) {
-    // Líneas como el diseño: rgba(28, 28, 24, .085); puntos algo más marcados (.20).
-    WHITE("Blanco", 0xFFFFFFFF.toInt(), 0x161C1C18, 0x331C1C18),
-    CREAM("Crema", 0xFFFBF6EA.toInt(), 0x161C1C18, 0x331C1C18),
-    DARK("Oscuro", 0xFF2A2B2F.toInt(), 0x30FFFFFF, 0x60FFFFFF);
+    // Más marcadas que el diseño original (pedido 2026-12-05): líneas rgba(28, 28, 24, .18), puntos .42.
+    WHITE("Blanco", 0xFFFFFFFF.toInt(), 0x2E1C1C18, 0x6B1C1C18),
+    CREAM("Crema", 0xFFFBF6EA.toInt(), 0x2E1C1C18, 0x6B1C1C18),
+    DARK("Oscuro", 0xFF2A2B2F.toInt(), 0x4AFFFFFF, 0x99FFFFFF.toInt());
 
     companion object {
         fun from(name: String?): PaperColor = entries.firstOrNull { it.name == name } ?: WHITE
@@ -92,7 +92,7 @@ object PaperRenderer {
                 while (y < h) {
                     var x = DOT_SPACING
                     while (x < w) {
-                        canvas.drawCircle(x, y, 0.65f, paint)
+                        canvas.drawCircle(x, y, 0.8f, paint)
                         x += DOT_SPACING
                     }
                     y += DOT_SPACING
