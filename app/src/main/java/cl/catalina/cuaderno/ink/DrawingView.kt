@@ -140,7 +140,9 @@ class DrawingView(context: Context) : View(context) {
     /** MainActivity le pasa el SurfaceView transparente que está sobre la ventana. */
     fun attachLowLatency(surface: android.view.SurfaceView) {
         lowLatencySurface = surface
-        surface.visibility = visibility
+        // Siempre visible (es transparente y no recibe toques): mostrarla y ocultarla al entrar y
+        // salir del editor obligaba a reacomodar la ventana y se notaba como un parpadeo.
+        surface.visibility = VISIBLE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             lowLatency = runCatching { LowLatencyInk(surface) }.getOrNull()
         }
@@ -149,7 +151,6 @@ class DrawingView(context: Context) : View(context) {
     override fun setVisibility(visibility: Int) {
         super.setVisibility(visibility)
         if (visibility != VISIBLE) lowLatency?.clearNow()
-        lowLatencySurface?.visibility = visibility
     }
 
     /** Manda a la capa rápida el tramo nuevo del trazo (los mismos puntos que va a dibujar el lienzo). */
@@ -263,13 +264,32 @@ class DrawingView(context: Context) : View(context) {
 
     /** false mientras la página se carga: se ignoran los toques para no perder trazos. */
     var inputEnabled: Boolean = true
+        set(v) {
+            val was = field
+            field = v
+            // La página terminó de cargar: si se postergó la preparación de la hoja (al entrar a un
+            // cuaderno), se hace ahora. Sin esto, una página sin trazos nunca se preparaba.
+            if (v && !was && cachesDirty) rebuildCachesSoon()
+        }
+
+    /**
+     * Se llama UNA vez cuando la primera página del cuaderno ya se ve completa (hoja, trazos, PDF
+     * y mesa listos). El editor tapa el lienzo con el fondo de la biblioteca hasta entonces, para
+     * que al entrar no se vean pasos intermedios (mesa vacía, la página del cuaderno anterior).
+     */
+    var onReadyToShow: (() -> Unit)? = null
 
     /** Al salir del editor: se sueltan los callbacks (el lienzo vive lo mismo que la Activity). */
     fun clearCallbacks() {
+        onReadyToShow = null
         cancelActive()
         // Al cerrar el cuaderno: la próxima página que se abra no se funde con esta.
         endTransition()
         shownPageId = null
+        // Lo dibujado de este cuaderno no debe verse al abrir otro, aunque sea un instante.
+        elements = emptyList()
+        inkCache?.eraseColor(Color.TRANSPARENT)
+        cachesDirty = true
         transitionTarget = null
         onElementAdded = null
         onElementsErased = null
@@ -503,6 +523,36 @@ class DrawingView(context: Context) : View(context) {
         }
     }
 
+    /** Sombra de la hoja ya difuminada (solo alfa) y la posición de la hoja con que se hizo. */
+    private var shadowCache: Bitmap? = null
+    private val shadowKey = Rect()
+    private val shadowTint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        color = if (nightUi) Color.BLACK else Color.rgb(45, 38, 25)
+    }
+
+    private fun pageShadowFor(w: Int, h: Int): Bitmap {
+        tmpRectF.set(pageRect)
+        cacheMatrix.mapRect(tmpRectF)
+        val key = Rect(tmpRectF.left.roundToInt(), tmpRectF.top.roundToInt(), tmpRectF.right.roundToInt(), tmpRectF.bottom.roundToInt())
+        var bmp = shadowCache
+        if (bmp != null && bmp.width == w && bmp.height == h && key == shadowKey) return bmp
+        if (bmp == null || bmp.width != w || bmp.height != h) {
+            bmp?.recycle()
+            bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8)
+            shadowCache = bmp
+        } else bmp.eraseColor(Color.TRANSPARENT)
+        val c = Canvas(bmp)
+        val r = PAGE_CORNER_DP * density
+        for ((l, paint) in pageShadowLayers) {
+            val rect = RectF(key)
+            rect.inset(-l[2] * density, -l[2] * density)
+            rect.offset(0f, l[0] * density)
+            c.drawRoundRect(rect, r, r, paint)
+        }
+        shadowKey.set(key)
+        return bmp
+    }
+
     /** Mesa: color liso con un punto de 1 dp cada 20 dp (fijo a la pantalla, como el fondo del diseño). */
     private val deskPaint = Paint().apply {
         val step = (20f * density).roundToInt().coerceAtLeast(4)
@@ -540,6 +590,8 @@ class DrawingView(context: Context) : View(context) {
     private var deskImage: Bitmap? = null
     private var deskPlain = false
     private var deskKey = ""
+    /** La imagen de la mesa se está preparando (no mostrar el editor todavía). */
+    private var deskLoading = false
     private val deskImageMatrix = Matrix()
 
     /** Lee el fondo elegido en la biblioteca; si cambió, rehace la mesa. Llamar al abrir el editor. */
@@ -553,16 +605,19 @@ class DrawingView(context: Context) : View(context) {
         if (key == deskKey) return
         deskKey = key
         if (mode != "IMAGE") {
+            deskLoading = false
             deskImage = null
             deskPlain = mode == "PLAIN"
             rebuildCachesSoon()
             return
         }
+        deskLoading = true
         val veil = if (nightUi) 0xA61C1D21.toInt() else 0x94F7F4EE.toInt() // color papel al 65 % / 58 %
         Thread({
             val bmp = runCatching { loadDeskImage(file, veil) }.getOrNull()
             post {
                 if (deskKey != key) return@post
+                deskLoading = false
                 deskImage = bmp
                 deskPlain = false
                 rebuildCachesSoon()
@@ -911,12 +966,29 @@ class DrawingView(context: Context) : View(context) {
 
     /** Regenera las cachés completas para la matriz actual. */
     private fun rebuildCaches() {
+        // Entrando a un cuaderno (la tapa oculta el lienzo) y la página aún no está: no se dibuja
+        // nada todavía (cada pasada cuesta ~50 ms y atrasaba la carga). setPageId la pide después.
+        if (onReadyToShow != null && (shownPageId == null || !inputEnabled)) {
+            cachesDirty = true
+            return
+        }
         cachesStale = false
         cachesDirty = false
         cacheMatrix.set(viewport.pageToView)
         renderLayer(Layer.BASE, null)
         renderLayer(Layer.INK, null)
         requestPdfDetail()
+        // Al entrar: avisar apenas la hoja está lista, sin esperar al siguiente cuadro (~60 ms).
+        checkReadyToShow()
+    }
+
+    private fun checkReadyToShow() {
+        val ready = onReadyToShow ?: return
+        if (shownPageId != null && !deskLoading && pageReady() && !transitionActive) {
+            onReadyToShow = null
+            invalidate()
+            post { ready() }
+        }
     }
 
     /** Repinta solo [region] (coordenadas de página) en todas las cachés. */
@@ -938,15 +1010,9 @@ class DrawingView(context: Context) : View(context) {
         }
         if (layer == Layer.BASE) {
             drawDesk(c)
-            // Sombra triple bajo la hoja (en px de pantalla), antes de la hoja.
-            val r = PAGE_CORNER_DP * density
-            for ((l, paint) in pageShadowLayers) {
-                tmpRectF.set(pageRect)
-                cacheMatrix.mapRect(tmpRectF)
-                tmpRectF.inset(-l[2] * density, -l[2] * density)
-                tmpRectF.offset(0f, l[0] * density)
-                c.drawRoundRect(tmpRectF, r, r, paint)
-            }
+            // Sombra triple bajo la hoja (en px de pantalla), antes de la hoja. Difuminarla cuesta
+            // ~40 ms, así que se guarda dibujada y se reutiliza mientras la hoja no se mueva.
+            c.drawBitmap(pageShadowFor(c.width, c.height), 0f, 0f, shadowTint)
         } else c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         c.concat(cacheMatrix)
         if (layer == Layer.BASE) {
@@ -1023,6 +1089,8 @@ class DrawingView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         cl.catalina.cuaderno.input.LatencyMeter.onCanvasDraw() // solo anota un número
         if (!drawTransition(canvas)) drawFrame(canvas)
+        // Primera página del cuaderno completa en pantalla: el editor puede quitar la tapa.
+        checkReadyToShow()
         // Fondo desenfocado bajo la repisa y los paneles de vidrio. Se dibuja SIEMPRE, también
         // durante el zoom, el desplazamiento y al pasar de página (con la última copia, que se
         // rehace al quedar todo quieto): así el vidrio se ve igual en todo momento.
@@ -1830,6 +1898,7 @@ class DrawingView(context: Context) : View(context) {
      * esta entra desde el lado contrario.
      */
     fun setPageId(id: Long?) {
+        if (id != shownPageId && cachesDirty) rebuildCachesSoon() // quedó pendiente al entrar
         if (id != shownPageId) {
             val hadPage = shownPageId != null
             shownPageId = id

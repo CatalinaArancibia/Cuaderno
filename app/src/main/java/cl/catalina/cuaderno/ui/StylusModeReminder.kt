@@ -48,8 +48,16 @@ object StylusModeReminder {
     fun launchIntent(context: Context): Intent? =
         context.packageManager.getLaunchIntentForPackage(TCL_NOTES)
 
+    /**
+     * ¿Es un equipo TCL? El truco solo tiene sentido con el controlador táctil de TCL. En la
+     * TCL TAB A1 Plus, fabricante y marca son "TCL" (getprop ro.product.manufacturer / brand).
+     */
+    fun isTclDevice(): Boolean =
+        listOf(android.os.Build.MANUFACTURER, android.os.Build.BRAND)
+            .any { it.orEmpty().contains("tcl", ignoreCase = true) }
+
     fun shouldShow(context: Context): Boolean {
-        if (!isEnabled(context) || launchIntent(context) == null) return false
+        if (!isEnabled(context) || !isTclDevice() || launchIntent(context) == null) return false
         val boot = bootCount(context)
         return boot >= 0 && prefs(context).getInt(KEY_BOOT, -1) != boot
     }

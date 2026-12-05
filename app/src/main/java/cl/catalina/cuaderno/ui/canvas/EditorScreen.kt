@@ -258,6 +258,27 @@ fun EditorScreen(
             view.setPageId(page.pageId)
         }
 
+        // ------------------------------------------------------------ tapa de entrada
+        // Hasta que la primera página está completa, el lienzo queda tapado con el mismo fondo de
+        // la biblioteca, y luego la tapa se funde: entrar se ve como una transición, sin pestañeo.
+        var canvasReady by remember { mutableStateOf(false) }
+        DisposableEffect(view) {
+            view.onReadyToShow = { canvasReady = true }
+            onDispose { view.onReadyToShow = null }
+        }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(1500) // por si algo no llega: nunca queda tapado
+            canvasReady = true
+        }
+        val coverAlpha by androidx.compose.animation.core.animateFloatAsState(
+            if (canvasReady) 0f else 1f, androidx.compose.animation.core.tween(120, easing = cl.catalina.cuaderno.ui.theme.Motion.enter), label = "tapa",
+        )
+        if (coverAlpha > 0.01f) {
+            cl.catalina.cuaderno.ui.library.LibraryBackdrop(
+                Modifier.graphicsLayer { alpha = coverAlpha }.pointerInput(Unit) { detectTapGestures { } },
+            )
+        }
+
         // ------------------------------------------------------------ repisa de herramientas
         val shelfPrefs = remember { context.getSharedPreferences("interfaz", Context.MODE_PRIVATE) }
         var shelfLeft by remember { mutableStateOf(shelfPrefs.getBoolean("repisaIzquierda", false)) }

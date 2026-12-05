@@ -106,6 +106,10 @@ fun AppRoot() {
     var startPageId by rememberSaveable { mutableLongStateOf(NO_NOTEBOOK) }
     var highlightQuery by rememberSaveable { mutableStateOf("") }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
+    // El mismo ViewModel que usa el editor (vive con la Activity): al tocar un cuaderno se empieza
+    // a leer de inmediato, en paralelo con el armado de la pantalla del editor (antes esperaba a
+    // que el editor se compusiera, ~170 ms más de espera al entrar).
+    val editorVm: cl.catalina.cuaderno.ui.canvas.EditorViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     when {
         showDiagnostics -> DiagnosticsScreen(onBack = { showDiagnostics = false })
         notebookId != NO_NOTEBOOK -> EditorScreen(
@@ -117,8 +121,13 @@ fun AppRoot() {
             onOpenDiagnostics = { showDiagnostics = true },
         )
         else -> LibraryScreen(
-            onOpenNotebook = { notebookId = it },
+            onOpenNotebook = {
+                editorVm.open(it)
+                notebookId = it
+            },
+            onPrefetchNotebook = { editorVm.open(it) },
             onOpenSearchResult = { nb, page, q ->
+                editorVm.open(nb, page, q)
                 startPageId = page
                 highlightQuery = q
                 notebookId = nb

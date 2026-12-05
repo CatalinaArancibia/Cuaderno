@@ -45,6 +45,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -123,6 +127,7 @@ private val SearchSpace = Sizes.searchHeight + Spacing.s
 @Composable
 fun LibraryScreen(
     onOpenNotebook: (Long) -> Unit,
+    onPrefetchNotebook: (Long) -> Unit = {},
     onOpenSearchResult: (notebookId: Long, pageId: Long, query: String) -> Unit,
     onOpenDiagnostics: () -> Unit,
     vm: LibraryViewModel = viewModel(),
@@ -134,6 +139,9 @@ fun LibraryScreen(
     val background by vm.background.collectAsState()
     val backgroundVersion by vm.backgroundVersion.collectAsState()
     val dots = background == LibraryBackground.DOTS
+    // La mesa del editor usa este mismo fondo: se prepara ya, para que al entrar esté lista.
+    val canvasView = cl.catalina.cuaderno.ui.canvas.LocalDrawingView.current
+    androidx.compose.runtime.LaunchedEffect(background, backgroundVersion) { canvasView.refreshDesk() }
     // Photo Picker del sistema para el fondo: no pide permisos.
     val backgroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) vm.importBackground(uri)
@@ -168,9 +176,9 @@ fun LibraryScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize().paperBackground(dots)) {
         val wide = maxWidth > 700.dp
-        // Márgenes de 32 dp (px-gutter-xl); 5 columnas en horizontal y 3 en vertical.
+        // Márgenes de 32 dp (px-gutter-xl); 6 columnas en horizontal y 4 en vertical (cuadernos un poco más chicos).
         val side = Spacing.xl
-        val columns = if (maxWidth > maxHeight) 5 else 3
+        val columns = if (maxWidth > maxHeight) 6 else 4
         // Fuente del desenfoque: la imagen de fondo y la grilla (lo que pasa detrás del vidrio).
         Box(Modifier.fillMaxSize().haze(haze)) {
         if (background == LibraryBackground.IMAGE) LibraryBackgroundImage(vm.backgroundImage, backgroundVersion)
@@ -281,6 +289,7 @@ fun LibraryScreen(
                         NotebookCard(
                             notebook = nb,
                             onOpen = { onOpenNotebook(nb.id) },
+                            onPress = { onPrefetchNotebook(nb.id) },
                             onRename = { dialog = LibraryDialog.RenameNotebook(nb) },
                             onCover = { dialog = LibraryDialog.ChangeCover(nb) },
                             onMove = { dialog = LibraryDialog.MoveNotebook(nb) },
@@ -445,10 +454,13 @@ fun LibraryScreen(
 @Composable
 private fun LibraryBackgroundImage(file: java.io.File, version: Long) {
     val c = Cuaderno.colors
-    val image by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file, version) {
+    // Se decodifica una vez y queda en memoria: al volver del editor la imagen aparece de inmediato
+    // (antes se releía el archivo y se veía un instante el fondo de puntos: un "pestañeo").
+    val image by androidx.compose.runtime.produceState(BackgroundImageCache.get(file, version), file, version) {
+        if (value != null) return@produceState
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { android.graphics.BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull()
-        }
+        }?.also { BackgroundImageCache.put(file, version, it) }
     }
     image?.let {
         androidx.compose.foundation.Image(
@@ -457,6 +469,35 @@ private fun LibraryBackgroundImage(file: java.io.File, version: Long) {
             modifier = Modifier.fillMaxSize(),
         )
         Box(Modifier.fillMaxSize().background(c.paper.copy(alpha = if (c.isDark) 0.45f else 0.30f)))
+    }
+}
+
+/** Última imagen de fondo decodificada (una sola: es grande). */
+private object BackgroundImageCache {
+    private var key: String? = null
+    private var image: androidx.compose.ui.graphics.ImageBitmap? = null
+    fun get(file: java.io.File, version: Long) = if (key == "${file.path}:$version") image else null
+    fun put(file: java.io.File, version: Long, img: androidx.compose.ui.graphics.ImageBitmap) {
+        key = "${file.path}:$version"
+        image = img
+    }
+}
+
+/**
+ * El fondo de la biblioteca tal cual (puntos, liso o imagen), leído de las preferencias. El editor
+ * lo usa como tapa mientras carga la primera página, y la funde al quedar lista.
+ */
+@Composable
+fun LibraryBackdrop(modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("interfaz", android.content.Context.MODE_PRIVATE) }
+    val file = remember { java.io.File(java.io.File(context.filesDir, "fondo"), "biblioteca.jpg") }
+    val mode = remember {
+        prefs.getString("fondoBiblioteca", null) ?: if (prefs.getBoolean("puntosBiblioteca", true)) "DOTS" else "PLAIN"
+    }
+    val version = remember { prefs.getLong("fondoVersion", 0L) }
+    Box(modifier.fillMaxSize().paperBackground(mode == "DOTS")) {
+        if (mode == "IMAGE" && file.exists()) LibraryBackgroundImage(file, version)
     }
 }
 
@@ -577,6 +618,7 @@ private fun modifiedLabel(time: Long): String {
 private fun NotebookCard(
     notebook: NotebookEntity,
     onOpen: () -> Unit,
+    onPress: () -> Unit,
     onRename: () -> Unit,
     onCover: () -> Unit,
     onMove: () -> Unit,
@@ -597,6 +639,15 @@ private fun NotebookCard(
                 .fillMaxWidth()
                 .aspectRatio(210f / 297f) // proporción A4
                 .graphicsLayer { translationY = -liftPx * t }
+                // Apenas el dedo toca la tapa se empieza a leer el cuaderno (~100 ms antes de
+                // soltarlo). Se escucha el contacto directo: dentro de la grilla desplazable, el
+                // estado "presionado" llega tarde o no llega en un toque rápido.
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        onPress()
+                    }
+                }
                 .combinedClickable(interaction, indication = null, onClick = onOpen, onLongClick = { menu = true }),
         ) {
             NotebookCover(notebook.cover(), Modifier.fillMaxSize(), shadow = Shadows.lerp(Shadows.notebook, Shadows.notebookPressed, t))
