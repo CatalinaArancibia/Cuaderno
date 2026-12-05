@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Ícono adaptativo: fondo color papel (#F7F4EE) y el dibujo de docs/referencias/icono.png.
+<!-- Ícono adaptativo: fondo color papel (#F7F4EE) y la cabeza del gato con el lápiz
+     (drawable/ic_gato_foreground.xml, GENERADO con docs/icono/gato2icon.py desde el splash).
      La silueta "monochrome" se usa en los íconos temáticos de Android 13+. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_background" />
-    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
-    <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
+    <foreground android:drawable="@drawable/ic_gato_foreground" />
+    <monochrome android:drawable="@drawable/ic_gato_monochrome" />
 </adaptive-icon>
