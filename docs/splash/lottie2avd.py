@@ -10,8 +10,8 @@ inferior del lienzo (y = alto del Lottie) lo corta, así que solo se ve la cabez
 resultante abarca solo esa franja (la cabeza, con un pequeño margen) para que la app lo pegue al
 borde inferior de la pantalla (ui/SplashOverlay.kt).
 
-Tiempo: el tramo desde el frame 11 (cuando empieza a subir) hasta el final, comprimido a
-DURACION_MS.
+Tiempo: el tramo desde el frame 11 (cuando empieza a subir) hasta el final, a la velocidad
+original del Lottie (DURACION_MS = None) o comprimido a DURACION_MS si se le da un valor.
 
 Hecho a la medida de ESTA animación: capas de forma con trazados rellenos, un nulo que sube y
 capas que se desplazan (posición con keyframes). Si cambias la animación por otra con máscaras,
@@ -20,7 +20,7 @@ trazos con borde, escalas o rotaciones animadas, no sirve tal cual.
 import json
 import sys
 
-DURACION_MS = 1500.0
+DURACION_MS = None  # None = velocidad original (frames / fps)
 MARGEN = 20.0  # en px del Lottie
 
 src, out = sys.argv[1], sys.argv[2]
@@ -29,6 +29,8 @@ W, H = d['w'], d['h']
 L = {l['ind']: l for l in d['layers']}
 NUL = 1
 F0, F1 = L[NUL]['ks']['p']['k'][0]['t'], d['op']
+if DURACION_MS is None:
+    DURACION_MS = (F1 - F0) * 1000.0 / d['fr']
 MS = DURACION_MS / (F1 - F0)
 
 
@@ -153,4 +155,4 @@ xml += ['    <target android:name="sube"><aapt:attr name="android:animation"><se
         animator('translateY', rise, 0, nul_kf[0], nul_kf[1]),
         '    </set></aapt:attr></target>', '</animated-vector>']
 open(out, 'w', encoding='utf-8').write('\n'.join(xml) + '\n')
-print('franja %.0f x %.0f (x %.0f-%.0f, y %.0f-%.0f), subida %.0f' % (vw, vh, x0, x1, y0, y1, rise))
+print('franja %.0f x %.0f (x %.0f-%.0f, y %.0f-%.0f), subida %.0f, duracion %.0f ms' % (vw, vh, x0, x1, y0, y1, rise, DURACION_MS))

@@ -207,6 +207,8 @@ object Spacing {
 /** Tamaños de controles. Ningún blanco táctil baja de 44 dp (usable con el lápiz y con el dedo). */
 object Sizes {
     val touch = 44.dp
+    /** Radio del resplandor color papel detrás de los títulos sobre fondos variados (bajo los cuadernos). */
+    val textGlow = 6.dp
     /** Botón circular de vidrio (.glass-btn w-10); su zona táctil es [touch]. */
     val iconButton = 40.dp
     val iconButtonSmall = 32.dp

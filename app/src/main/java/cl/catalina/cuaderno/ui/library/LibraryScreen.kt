@@ -45,6 +45,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
@@ -118,6 +120,10 @@ private sealed interface LibraryDialog {
 private val HeaderTop = Spacing.l
 private val TitleHeight = 44.dp
 private val SearchSpace = Sizes.searchHeight + Spacing.s
+/** Encabezado de categoría: margen superior + fila táctil. */
+private val CategoryHeaderHeight = Spacing.s + Sizes.touch
+/** Bajo cada tapa: separación, título de 2 líneas (title-md 22), fecha (label-md 16) y margen inferior. */
+private val CardTextHeight = Spacing.s + 44.dp + 16.dp + Spacing.s
 
 /**
  * Biblioteca: título grande en serif, buscador de vidrio que queda fijo arriba al desplazar,
@@ -176,9 +182,19 @@ fun LibraryScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize().paperBackground(dots)) {
         val wide = maxWidth > 700.dp
-        // Márgenes de 32 dp (px-gutter-xl); 6 columnas en horizontal y 4 en vertical (cuadernos un poco más chicos).
+        // Márgenes de 32 dp (px-gutter-xl); 6 columnas en horizontal (la 6.ª queda libre, ver más abajo) y 4 en vertical.
         val side = Spacing.xl
-        val columns = if (maxWidth > maxHeight) 6 else 4
+        val landscape = maxWidth > maxHeight
+        val columns = if (landscape) 6 else 4
+        // En horizontal, la tapa se achica lo justo para que se vean 2 filas completas (12
+        // cuadernos con título y fecha) bajo el encabezado, hasta el borde mismo de la pantalla
+        // (la fecha de la 2.ª fila puede quedar bajo la barra de gestos). "Nuevo cuaderno" puede
+        // tapar el título de la última tapa: Catalina prefirió tapas más grandes (2026-12-05).
+        val coverMaxWidth = if (landscape) {
+            val chrome = topInset + HeaderTop + TitleHeight + SearchSpace + CategoryHeaderHeight + Spacing.m * 3
+            val row = (maxHeight - chrome - Spacing.m) / 2
+            ((row - CardTextHeight) * (210f / 297f)).coerceAtLeast(96.dp)
+        } else androidx.compose.ui.unit.Dp.Infinity
         // Fuente del desenfoque: la imagen de fondo y la grilla (lo que pasa detrás del vidrio).
         Box(Modifier.fillMaxSize().haze(haze)) {
         if (background == LibraryBackground.IMAGE) LibraryBackgroundImage(vm.backgroundImage, backgroundVersion)
@@ -285,7 +301,8 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    items(group.notebooks, key = { "nb-${it.id}" }) { nb ->
+                    group.notebooks.forEachIndexed { index, nb ->
+                      item(key = "nb-${nb.id}") {
                         NotebookCard(
                             notebook = nb,
                             onOpen = { onOpenNotebook(nb.id) },
@@ -295,8 +312,13 @@ fun LibraryScreen(
                             onMove = { dialog = LibraryDialog.MoveNotebook(nb) },
                             onDuplicate = { vm.duplicateNotebook(nb.id) },
                             onDelete = { dialog = LibraryDialog.DeleteNotebook(nb) },
+                            coverMaxWidth = coverMaxWidth,
                             modifier = Modifier.animateItem(),
                         )
+                      }
+                      // En horizontal: 5 por fila con el tamaño y la separación de 6 columnas; la
+                      // última columna queda libre (ahí cabe el botón "Nuevo cuaderno").
+                      if (landscape && index % 5 == 4) item(key = "hueco-${nb.id}") { Spacer(Modifier) }
                     }
                 }
             }
@@ -598,6 +620,48 @@ private fun CategoryHeader(
     }
 }
 
+/**
+ * Neblina color papel detrás del nombre y la fecha: un óvalo con degradado radial que se
+ * desvanece hacia los bordes (sin contorno ni caja), para aclarar fondos oscuros bajo el texto.
+ */
+@Composable
+private fun Modifier.paperMist(): Modifier {
+    val paper = Cuaderno.colors.paper
+    return drawBehind {
+        // Ocupa el ancho de la columna (así también un nombre corto queda bien cubierto).
+        val w = size.width
+        val h = size.height * 1.7f
+        val r = maxOf(w, h) / 2f
+        val brush = androidx.compose.ui.graphics.Brush.radialGradient(
+            0f to paper.copy(alpha = 0.85f),
+            0.6f to paper.copy(alpha = 0.6f),
+            1f to paper.copy(alpha = 0f),
+            center = center,
+            radius = r,
+        )
+        // El degradado es circular: se aplasta para que siga la forma del texto.
+        scale(w / (2f * r), h / (2f * r), pivot = center) {
+            drawCircle(brush, radius = r, center = center)
+        }
+    }
+}
+
+/**
+ * Texto con un resplandor difuso color papel detrás de las letras (sin borde ni caja), para que
+ * el nombre y la fecha de los cuadernos se lean sobre la imagen de fondo. Debajo va una copia
+ * del texto en color papel con el mismo resplandor, que lo hace más denso sin dibujar un trazo.
+ */
+@Composable
+private fun GlowText(text: String, style: androidx.compose.ui.text.TextStyle, color: androidx.compose.ui.graphics.Color, maxLines: Int) {
+    val paper = Cuaderno.colors.paper
+    val blur = with(LocalDensity.current) { Sizes.textGlow.toPx() }
+    val glow = style.copy(shadow = androidx.compose.ui.graphics.Shadow(paper, blurRadius = blur))
+    Box(contentAlignment = Alignment.Center) {
+        Text(text, style = glow, color = paper, textAlign = TextAlign.Center, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        Text(text, style = glow, color = color, textAlign = TextAlign.Center, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /** Fecha de modificación: "Editado hoy", "Editado ayer", "Editado 3 dic" o "Editado 3 dic 2025". */
 private fun modifiedLabel(time: Long): String {
     val now = Calendar.getInstance()
@@ -624,6 +688,7 @@ private fun NotebookCard(
     onMove: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
+    coverMaxWidth: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Infinity,
     modifier: Modifier = Modifier,
 ) {
     val c = Cuaderno.colors
@@ -636,6 +701,7 @@ private fun NotebookCard(
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.padding(bottom = Spacing.s)) {
         Box(
             Modifier
+                .widthIn(max = coverMaxWidth)
                 .fillMaxWidth()
                 .aspectRatio(210f / 297f) // proporción A4
                 .graphicsLayer { translationY = -liftPx * t }
@@ -665,15 +731,15 @@ private fun NotebookCard(
             }
         }
         Spacer(Modifier.height(Spacing.s))
-        Text(
-            notebook.name,
-            style = MaterialTheme.typography.titleMedium,
-            color = c.ink,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(modifiedLabel(notebook.updatedAt), style = MaterialTheme.typography.labelSmall, color = c.inkMuted)
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().paperMist()) {
+            GlowText(
+                notebook.name,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                color = c.ink,
+                maxLines = 2,
+            )
+            GlowText(modifiedLabel(notebook.updatedAt), style = MaterialTheme.typography.labelMedium, color = c.inkMuted, maxLines = 1)
+        }
     }
 }
 

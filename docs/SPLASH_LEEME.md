@@ -1,8 +1,8 @@
 # Splash (pantalla de bienvenida)
 
 Al abrir la app se ve un fondo blanco y la cabeza del gato que asoma desde el borde inferior de
-la pantalla, mira a un lado y al otro, y la pantalla se funde con la biblioteca (1,5 s; tocar la
-salta). Solo al abrir la app en frío (no al volver desde otra app).
+la pantalla, mira a un lado y al otro, y la pantalla se funde con la biblioteca (la animación completa,
+2,6 s, a la velocidad original; tocar la salta). Solo al abrir la app en frío (no al volver desde otra app).
 
 ## Cómo está hecho
 
@@ -14,6 +14,20 @@ salta). Solo al abrir la app en frío (no al volver desde otra app).
 - La animación es un **Animated Vector Drawable**: `res/drawable/splash_animado.xml`. Se
   **genera** desde el Lottie `docs/splash/splash_animado.json`; no se edita a mano.
 - Color de fondo: `splash_fondo` en `res/values/colors.xml` (blanco).
+
+## El lápiz
+
+Arriba del gato, centrado, un lápiz escribe una línea de izquierda a derecha justo cuando el gato
+mueve los ojos en esa dirección (como si lo siguiera con la mirada).
+
+- `res/drawable/splash_lapiz.xml`, GENERADO desde `docs/splash/pencil_animation.json`:
+
+  ```
+  python docs/splash/pencil2avd.py docs/splash/pencil_animation.json app/src/main/res/drawable/splash_lapiz.xml
+  ```
+
+- La sincronía con el gato es `INICIO_MS` en ese script (960 ms). El tamaño es
+  `PENCIL_FRACTION` en `ui/SplashOverlay.kt`.
 
 ## Cambiar la animación
 
@@ -27,7 +41,8 @@ salta). Solo al abrir la app en frío (no al volver desde otra app).
 
    El script conserva el encuadre del Lottie: lo que queda bajo el borde inferior del lienzo no
    se ve (por eso el gato muestra solo la cabeza) y recorta la franja visible.
-3. Duración: `DURACION_MS` en el script y `PLAY_MS` en `ui/SplashOverlay.kt` (deben coincidir).
+3. Duración: el script usa la velocidad original del Lottie (`DURACION_MS = None`) e imprime
+   cuánto dura; pon ese valor en `PLAY_MS` de `ui/SplashOverlay.kt`.
    Tamaño: `WIDTH_FRACTION` en `ui/SplashOverlay.kt`.
 4. Compila, instala y **cierra la app del todo** antes de abrirla.
 
