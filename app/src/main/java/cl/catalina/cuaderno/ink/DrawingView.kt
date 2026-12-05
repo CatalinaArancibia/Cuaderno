@@ -1653,7 +1653,6 @@ class DrawingView(context: Context) : View(context) {
         swipeStartX = ev.getX(idx)
         swipeStartY = ev.getY(idx)
         swipeStartTime = ev.eventTime
-        swipeCurY = swipeStartY
         swiping = false
     }
 
@@ -1678,7 +1677,6 @@ class DrawingView(context: Context) : View(context) {
                 else -> return
             }
         }
-        swipeCurY = ev.getY(idx)
         // Hacia donde no hay página, la hoja se mueve poco ("resiste").
         val available = if (dx < 0f) hasNextPage else hasPrevPage
         swipeOffset = if (available) dx else dx * EDGE_RESISTANCE
@@ -1887,8 +1885,6 @@ class DrawingView(context: Context) : View(context) {
 
     // ------------------------------------------------------------------ hoja que se da vuelta
 
-    /** Altura del dedo durante el deslizamiento (inclina el doblez como al tomar una esquina). */
-    private var swipeCurY = Float.NaN
     private val curlPath = Path()
     private val curlHalf = Path()
     private val curlMatrix = Matrix()
@@ -1917,8 +1913,6 @@ class DrawingView(context: Context) : View(context) {
         if (!(if (dir > 0) hasNextPage else hasPrevPage) || onSwipePage == null) return false
         if (viewport.scale > viewport.fitScale * 1.05f || !canCurl(dir)) return false
         swipeDir = dir
-        swipeStartY = height * 0.75f
-        swipeCurY = swipeStartY
         swipeOffset = -dir * 1f // arranca desde la hoja plana
         animateSwipe(to = -dir * swipeExtent(), duration = TURN_ARROW_MS) {
             awaitingPageSwap = true
@@ -1952,14 +1946,14 @@ class DrawingView(context: Context) : View(context) {
         val q = if (forward) p else 1f - p // cuánto se ha dado vuelta la hoja que gira
         val w = curlRect.width()
         val h = curlRect.height()
-        val bottom = swipeStartY >= curlRect.centerY()
+        // Trayectoria FIJA: siempre se dobla la esquina inferior derecha y solo importa cuánto se
+        // ha avanzado en horizontal (q). La altura del dedo o del lápiz no cambia la animación.
         val cx = curlRect.right
-        val cy = if (bottom) curlRect.bottom else curlRect.top
-        // La esquina sigue al dedo en altura y se levanta un poco a mitad de la vuelta.
-        val fingerDy = if (swipeCurY.isNaN()) 0f else (swipeCurY - swipeStartY) * 0.6f
-        val lift = h * 0.08f * kotlin.math.sin(Math.PI.toFloat() * q) * (if (bottom) -1f else 1f)
+        val cy = curlRect.bottom
+        // La esquina se levanta un poco a mitad de la vuelta, siempre igual.
+        val lift = -h * 0.08f * kotlin.math.sin(Math.PI.toFloat() * q)
         var tx = cx - 2f * w * q
-        var ty = (cy + fingerDy + lift).coerceIn(curlRect.top - h * 0.3f, curlRect.bottom + h * 0.3f)
+        var ty = cy + lift
         // La hoja sigue unida al lomo: T no puede alejarse más que el ancho desde el lomo.
         val sx = curlRect.left
         val dl = hypot(tx - sx, ty - cy)

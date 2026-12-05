@@ -98,6 +98,16 @@ fun SettingsDialog(
                         "Dibuja el trazo del bolígrafo y la pluma directo en la pantalla (androidx.graphics). Desactívalo si ves parpadeos o para comparar.",
                         tools.lowLatency, onLowLatencyChange,
                     )
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    var reminder by remember { mutableStateOf(cl.catalina.cuaderno.ui.StylusModeReminder.isEnabled(context)) }
+                    SettingSwitch(
+                        "Aviso tras reiniciar la tablet",
+                        "Al abrir Cuaderno después de un reinicio, recuerda pasar por TCL Notas y tocar con el lápiz: así el controlador deja de retrasar el lápiz cuando apoyas la palma o usas el dedo.",
+                        reminder,
+                    ) {
+                        reminder = it
+                        cl.catalina.cuaderno.ui.StylusModeReminder.setEnabled(context, it)
+                    }
                 }
                 SettingsCard("Figuras", Sym.shapes) {
                     SettingSwitch(

@@ -39,6 +39,9 @@ import kotlin.math.roundToInt
 @Composable
 fun SelectionMenu(
     rect: RectF,
+    /** Zona ocupada por la repisa (px): el menú no sube más arriba ni más a la izquierda de esto. */
+    avoidTop: Float = 0f,
+    avoidLeft: Float = 0f,
     favorites: List<Int>,
     canPaste: Boolean,
     onColor: (Int) -> Unit,
@@ -72,12 +75,17 @@ fun SelectionMenu(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val maxW = constraints.maxWidth.toFloat()
         val maxH = constraints.maxHeight.toFloat()
-        val x = (rect.centerX() - size.width / 2f).coerceIn(margin, (maxW - size.width - margin).coerceAtLeast(margin))
+        val minX = avoidLeft + margin
+        val minY = avoidTop + margin
+        val x = (rect.centerX() - size.width / 2f).coerceIn(minX, (maxW - size.width - margin).coerceAtLeast(minX))
         val above = rect.top - rotateRoom - gap - size.height
+        val below = rect.bottom + gap
         val y = when {
-            above > margin -> above
-            rect.bottom + gap + size.height < maxH - margin -> rect.bottom + gap
-            else -> margin
+            // Arriba de la selección si cabe sin meterse bajo la repisa; si no, abajo; si tampoco
+            // cabe, pegado al borde de la repisa (a la vista, aunque tape parte de la selección).
+            above >= minY -> above
+            below + size.height < maxH - margin -> below
+            else -> minY
         }
         GlassPanel(
             "menu-seleccion",

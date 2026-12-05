@@ -113,6 +113,8 @@ fun AppRoot() {
             onOpenDiagnostics = { showDiagnostics = true },
         )
     }
+    // Tras reiniciar: recuerda activar el modo rápido del lápiz pasando por TCL Notas.
+    cl.catalina.cuaderno.ui.StylusModeReminderDialog()
 }
 
 private const val NO_NOTEBOOK = -1L

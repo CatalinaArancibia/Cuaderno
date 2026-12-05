@@ -115,10 +115,12 @@ enum class SecondaryTool(val label: String, val symbol: String) {
     IMAGE("Imagen", Sym.image),
     BEAUTIFY("Embellecer al escribir", Sym.autoFixHigh),
     MAGNIFIER("Lupa", Sym.magnificationLarge),
+    RULER("Regla", Sym.straighten),
 }
 
 /** ¿Está "encendida" la herramienta secundaria? */
-fun SecondaryTool.isOn(tools: ToolState, magOn: Boolean): Boolean = when (this) {
+fun SecondaryTool.isOn(tools: ToolState, magOn: Boolean, rulerOn: Boolean = false): Boolean = when (this) {
+    SecondaryTool.RULER -> rulerOn
     SecondaryTool.LASSO -> tools.selection == ToolSelection.SELECT
     SecondaryTool.TEXT -> tools.selection == ToolSelection.TEXT
     SecondaryTool.TAPE -> tools.selection == ToolSelection.TAPE
@@ -200,6 +202,8 @@ fun ToolShelf(
     vertical: Boolean,
     compact: Boolean,
     rulerOn: Boolean,
+    /** La regla se muestra entre los instrumentos de la repisa (por defecto no; ver "Herramientas"). */
+    rulerOnShelf: Boolean,
     magOn: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
@@ -249,7 +253,7 @@ fun ToolShelf(
     }
     val trailing: @Composable () -> Unit = {
         if (!compact) for (s in recents.take(2)) {
-            ShelfButton(s.symbol, s.label, s.isOn(tools, magOn), { onSecondary(s) }, Modifier.onGloballyPositioned { onAnchor(s.name, it.boundsInRoot()) })
+            ShelfButton(s.symbol, s.label, s.isOn(tools, magOn, rulerOn),{ onSecondary(s) }, Modifier.onGloballyPositioned { onAnchor(s.name, it.boundsInRoot()) })
         }
         val anchor = Modifier.onGloballyPositioned { onAnchor("tools", it.boundsInRoot()) }
         if (compact || vertical) GlassIconButton(Sym.gridView, "Herramientas", onToolsPanel, anchor, selected = toolsPanelOpen)
@@ -265,7 +269,7 @@ fun ToolShelf(
         ) {
             Column(verticalArrangement = inner) { buttons() }
             ShelfDivider(true)
-            ToolsArea(tools, rulerOn, true, onShelfTool, onAnchor)
+            ToolsArea(tools, rulerOn, rulerOnShelf, true, onShelfTool, onAnchor)
             ShelfDivider(true)
             ColorDots(tools, true, onFavorite, onPinFavorite, onRainbow, colors)
             ShelfDivider(true)
@@ -283,7 +287,7 @@ fun ToolShelf(
         ) {
             Row(horizontalArrangement = inner) { buttons() }
             ShelfDivider(false)
-            ToolsArea(tools, rulerOn, false, onShelfTool, onAnchor)
+            ToolsArea(tools, rulerOn, rulerOnShelf, false, onShelfTool, onAnchor)
             ShelfDivider(false)
             ColorDots(tools, false, onFavorite, onPinFavorite, onRainbow, colors)
             ShelfDivider(false)
@@ -311,6 +315,7 @@ private fun ShelfDivider(vertical: Boolean) {
 private fun ToolsArea(
     tools: ToolState,
     rulerOn: Boolean,
+    rulerOnShelf: Boolean,
     vertical: Boolean,
     onShelfTool: (ShelfTool) -> Unit,
     onAnchor: (String, Rect) -> Unit,
@@ -318,7 +323,7 @@ private fun ToolsArea(
     val area = if (vertical) Modifier.width(ShelfDims.thickness) else Modifier.height(ShelfDims.thickness)
     Box(area.clipToBounds()) {
         val slots: @Composable () -> Unit = {
-            for (tool in ShelfTool.entries) {
+            for (tool in ShelfTool.entries.filter { it != ShelfTool.RULER || rulerOnShelf }) {
                 ShelfToolSlot(
                     tool = tool,
                     active = tool.isActive(tools, rulerOn),
@@ -566,6 +571,9 @@ fun SecondaryToolsPanel(
     tools: ToolState,
     magOn: Boolean,
     regions: GlassRegions,
+    rulerOn: Boolean,
+    rulerOnShelf: Boolean,
+    onRulerOnShelf: (Boolean) -> Unit,
     onPick: (SecondaryTool) -> Unit,
 ) {
     val c = Cuaderno.colors
@@ -580,7 +588,7 @@ fun SecondaryToolsPanel(
         for (row in SecondaryTool.entries.chunked(4)) {
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 for (t in row) {
-                    val on = t.isOn(tools, magOn)
+                    val on = t.isOn(tools, magOn, rulerOn)
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
@@ -602,6 +610,19 @@ fun SecondaryToolsPanel(
                     }
                 }
             }
+        }
+        // La regla no va en la repisa salvo que se pida aquí.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(start = Spacing.s, top = Spacing.s),
+        ) {
+            Text(
+                "Mostrar la regla en la repisa",
+                style = MaterialTheme.typography.labelLarge,
+                color = c.ink,
+                modifier = Modifier.weight(1f),
+            )
+            cl.catalina.cuaderno.ui.theme.GlassSwitch(rulerOnShelf, onRulerOnShelf)
         }
     }
 }

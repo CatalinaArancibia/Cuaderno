@@ -259,33 +259,11 @@ fun EditorScreen(
             view.setPageId(page.pageId)
         }
 
-        val rect = selectionRect
-        if (selectedIds.isNotEmpty() && rect != null && panel == ShelfPanel.NONE) {
-            val selected = page.elements.filter { it.id in selectedIds }
-            val single = selected.singleOrNull() as? TextElement
-            SelectionMenu(
-                onConvert = if (selected.any { it is Stroke && TextConversion.convertible(it) }) vm::convertSelectionToText else null,
-                onEditText = single?.let { t -> { editingTextId = t.id } },
-                onOutline = if (selected.any { it is Stroke || it is cl.catalina.cuaderno.ink.model.TextElement }) vm::outlineFromSelection else null,
-                onLink = { showLink = true },
-                onSticker = { nameFor = "sticker" },
-                onOcr = if (selected.any { it is cl.catalina.cuaderno.ink.model.ImageElement }) vm::ocrSelection else null,
-                onFill = if (selected.any { it is cl.catalina.cuaderno.ink.model.ShapeElement && it.kind != cl.catalina.cuaderno.ink.model.ShapeKind.LINE && it.kind != cl.catalina.cuaderno.ink.model.ShapeKind.ARROW }) vm::toggleFillSelection else null,
-                rect = rect,
-                favorites = tools.favorites,
-                canPaste = clipboard.isNotEmpty(),
-                onColor = vm::recolorSelection,
-                onCopy = vm::copySelection,
-                onCut = vm::cutSelection,
-                onPaste = vm::paste,
-                onDuplicate = vm::duplicateSelection,
-                onDelete = vm::deleteSelection,
-            )
-        }
-
         // ------------------------------------------------------------ repisa de herramientas
         val shelfPrefs = remember { context.getSharedPreferences("interfaz", Context.MODE_PRIVATE) }
         var shelfLeft by remember { mutableStateOf(shelfPrefs.getBoolean("repisaIzquierda", false)) }
+        // La regla no va en la repisa por defecto (se usa desde "Herramientas").
+        var rulerOnShelf by remember { mutableStateOf(shelfPrefs.getBoolean("reglaEnRepisa", false)) }
         var recents by remember {
             mutableStateOf(
                 shelfPrefs.getString("recientes", null)?.split(',')
@@ -325,6 +303,7 @@ fun EditorScreen(
                 }
                 SecondaryTool.BEAUTIFY -> { panel = ShelfPanel.NONE; vm.setBeautify(!tools.beautify) }
                 SecondaryTool.MAGNIFIER -> { panel = ShelfPanel.NONE; magOn = !magOn }
+                SecondaryTool.RULER -> { panel = ShelfPanel.NONE; rulerOn = !rulerOn }
             }
         }
         // Dónde se abre el panel de opciones: junto a la herramienta activa.
@@ -374,6 +353,7 @@ fun EditorScreen(
                 vertical = shelfLeft,
                 compact = compact,
                 rulerOn = rulerOn,
+                rulerOnShelf = rulerOnShelf,
                 magOn = magOn,
                 canUndo = page.canUndo,
                 canRedo = page.canRedo,
@@ -419,9 +399,44 @@ fun EditorScreen(
         }
 
         val shelfRect = anchors["shelf"]
+        // Menú del lazo: después de la repisa (queda encima) y sin taparla: no sube más allá de
+        // su borde inferior (o de su borde derecho, si la repisa está a la izquierda).
+        val rect = selectionRect
+        if (selectedIds.isNotEmpty() && rect != null && panel == ShelfPanel.NONE) {
+            val selected = page.elements.filter { it.id in selectedIds }
+            val single = selected.singleOrNull() as? TextElement
+            SelectionMenu(
+                onConvert = if (selected.any { it is Stroke && TextConversion.convertible(it) }) vm::convertSelectionToText else null,
+                onEditText = single?.let { t -> { editingTextId = t.id } },
+                onOutline = if (selected.any { it is Stroke || it is cl.catalina.cuaderno.ink.model.TextElement }) vm::outlineFromSelection else null,
+                onLink = { showLink = true },
+                onSticker = { nameFor = "sticker" },
+                onOcr = if (selected.any { it is cl.catalina.cuaderno.ink.model.ImageElement }) vm::ocrSelection else null,
+                onFill = if (selected.any { it is cl.catalina.cuaderno.ink.model.ShapeElement && it.kind != cl.catalina.cuaderno.ink.model.ShapeKind.LINE && it.kind != cl.catalina.cuaderno.ink.model.ShapeKind.ARROW }) vm::toggleFillSelection else null,
+                rect = rect,
+                avoidTop = if (!barsHidden && !shelfLeft) shelfRect?.bottom ?: chromeTop else safeTop.toFloat(),
+                avoidLeft = if (!barsHidden && shelfLeft) shelfRect?.right ?: chromeLeft else 0f,
+                favorites = tools.favorites,
+                canPaste = clipboard.isNotEmpty(),
+                onColor = vm::recolorSelection,
+                onCopy = vm::copySelection,
+                onCut = vm::cutSelection,
+                onPaste = vm::paste,
+                onDuplicate = vm::duplicateSelection,
+                onDelete = vm::deleteSelection,
+            )
+        }
         if (!barsHidden) when (panel) {
             ShelfPanel.TOOLS -> AnchoredPanel(anchors["tools"], shelfRect, shelfLeft, Modifier.fillMaxSize()) {
-                SecondaryToolsPanel(tools, magOn, glassRegions) { s ->
+                SecondaryToolsPanel(
+                    tools, magOn, glassRegions,
+                    rulerOn = rulerOn,
+                    rulerOnShelf = rulerOnShelf,
+                    onRulerOnShelf = {
+                        rulerOnShelf = it
+                        shelfPrefs.edit().putBoolean("reglaEnRepisa", it).apply()
+                    },
+                ) { s ->
                     if (s !in recents.take(2)) {
                         recents = (listOf(s) + recents.filter { it != s }).take(2)
                         shelfPrefs.edit().putString("recientes", recents.joinToString(",") { it.name }).apply()
